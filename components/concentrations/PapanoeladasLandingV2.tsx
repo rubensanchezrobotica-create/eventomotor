@@ -53,12 +53,15 @@ export default function PapanoeladasLandingV2({ model, nowIso, page }: Props) {
               <h2 id="papanoeladas-archive">Citas con fecha pasada</h2>
               <p>Información histórica de convocatorias publicadas. Comprueba la ficha antes de usar sus datos como referencia.</p>
             </header>
-            <div aria-label="Papanoeladas moteras de fecha pasada" className={v2.eventGrid}>
-              {model.past.map((event) => {
-                const card = projectPreviewEvent({ ...event, vehicleType: getVehicleType(event) });
-                return <EventCard event={card} key={card.id} nowIso={nowIso} />;
-              })}
-            </div>
+            <nav aria-label="Papanoeladas moteras de fecha pasada" className={v2.relatedLinks}>
+              <div>
+                {model.past.map((event) => (
+                  <Link href={`/evento/${event.slug || event.id}`} key={event.id}>
+                    {event.title} · {event.start} · {event.city}
+                  </Link>
+                ))}
+              </div>
+            </nav>
           </div>
         </section>
       ) : null}
