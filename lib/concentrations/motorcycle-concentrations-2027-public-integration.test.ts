@@ -62,7 +62,7 @@ test("la ruta 2027 conserva canonical propio y publica enlaces entre anualidades
   assert.doesNotMatch(sitemap, /page\.slug !== "concentraciones-moteras-2027"/);
   const publicLanding = source("components/concentrations/PublicMotorcycleConcentrationsLanding.tsx");
   const v2Landing = source("components/concentrations/MotorcycleConcentrationsLandingV2.tsx");
-  assert.match(publicLanding, /year === 2026 \?/);
+  assert.doesNotMatch(publicLanding, /year === 2026 \?|import MotorcycleConcentrationsLanding from/);
   assert.match(publicLanding, /<V2InteriorShell/);
   assert.match(publicLanding, /<MotorcycleConcentrationsLandingV2/);
   assert.match(v2Landing, /import EventCard from "@\/components\/redesign-v2\/EventCard"/);
@@ -77,7 +77,7 @@ test("la ruta 2027 conserva canonical propio y publica enlaces entre anualidades
   assert.match(v2Landing, /hasWeekendEvents \? <option value="weekend">/);
   assert.match(v2Landing, /hasNextThirtyDaysEvents \? <option value="next30">/);
   assert.match(v2Landing, />Próximas citas<\/h2>/);
-  assert.doesNotMatch(v2Landing, /href="\/concentraciones-moteras-este-fin-de-semana"/);
+  assert.match(v2Landing, /isHistoricalLanding \? \([\s\S]*?href="\/concentraciones-moteras-este-fin-de-semana"/);
   const v2Css = source("components/concentrations/MotorcycleConcentrationsLandingV2.module.css");
   assert.match(v2Css, /\.monthLinks \{[\s\S]*?display: grid;[\s\S]*?grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
   assert.match(v2Css, /last-child:nth-child\(odd\)/);

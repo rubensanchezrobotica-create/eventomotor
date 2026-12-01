@@ -1,12 +1,16 @@
 import Link from "next/link";
 import TrackLink from "@/components/analytics/TrackLink";
 import MotorcycleConcentrationsAnalytics from "@/components/concentrations/MotorcycleConcentrationsAnalytics";
+import MotorcycleConcentrationsFilterForm from "@/components/concentrations/MotorcycleConcentrationsFilterForm";
 import EventCard from "@/components/redesign-v2/EventCard";
+import RegionalTrackedDetails from "@/components/regions/RegionalTrackedDetails";
 import { assignV2HomeEventImages } from "@/components/redesign-v2/discipline-fallback-resolver";
 import { projectPreviewEvent } from "@/components/redesign-v2/redesign-v2-model";
 import { getVehicleType } from "@/lib/event-classification";
 import {
   filterMotorcycleConcentrations,
+  MOTORCYCLE_DESKTOP_LIMIT,
+  MOTORCYCLE_MOBILE_LIMIT,
   type MotorcycleConcentrationsModel,
   type MotorcycleLandingQuery,
 } from "@/lib/concentrations/motorcycle-concentrations-model";
@@ -44,6 +48,10 @@ export default function MotorcycleConcentrationsLandingV2({
   query,
 }: Props) {
   const filteredEvents = filterMotorcycleConcentrations(model, query);
+  const isHistoricalLanding = model.year === 2026;
+  const visibleEvents = isHistoricalLanding && !query.showAll
+    ? filteredEvents.slice(0, MOTORCYCLE_DESKTOP_LIMIT)
+    : filteredEvents;
   const previewEvents = model.allEvents.map((event) => projectPreviewEvent({
     ...event,
     vehicleType: getVehicleType(event),
@@ -57,6 +65,13 @@ export default function MotorcycleConcentrationsLandingV2({
   const hasWeekendEvents = model.weekendEvents.length > 0;
   const hasNextThirtyDaysEvents = model.nextThirtyDaysEvents.length > 0;
   const showWhenFilter = hasWeekendEvents || hasNextThirtyDaysEvents;
+  const preservedFilters = {
+    month: query.month,
+    province: query.province,
+    q: query.query,
+    when: query.when,
+    show: "all",
+  };
 
   return (
     <div className={`${v2.page} ${styles.page}`} data-listing={`concentraciones-moteras-${model.year}`} data-motorcycle-concentrations data-v2-motorcycle-concentrations>
@@ -74,6 +89,11 @@ export default function MotorcycleConcentrationsLandingV2({
               <span className={v2.kicker}>Explora por fecha</span>
               <h2>Encuentra tu próxima cita</h2>
             </div>
+            {isHistoricalLanding ? (
+              <Link className={styles.weekendLink} href="/concentraciones-moteras-este-fin-de-semana">
+                Este fin de semana · {model.weekendEvents.length}
+              </Link>
+            ) : null}
           </div>
           {model.monthCounts.length ? (
             <nav aria-label="Concentraciones por mes" className={styles.monthLinks}>
@@ -100,7 +120,7 @@ export default function MotorcycleConcentrationsLandingV2({
           </header>
 
           <div aria-label="Filtrar concentraciones moteras" className={`${v2.filters} ${styles.filters}`}>
-            <form action={`${pathname}#eventos`} className={`${styles.filterForm} ${showWhenFilter ? "" : styles.filterFormCompact}`} method="get">
+            <MotorcycleConcentrationsFilterForm action={`${pathname}#eventos`} analyticsSource={analyticsSource} className={`${styles.filterForm} ${showWhenFilter ? "" : styles.filterFormCompact}`} method="get">
               <label className={`${v2.filterField} ${styles.searchField}`} htmlFor="motorcycle-v2-search">
                 <span>Buscar</span>
                 <input defaultValue={query.query} id="motorcycle-v2-search" name="q" placeholder="Evento, ciudad o provincia" type="search" />
@@ -140,14 +160,16 @@ export default function MotorcycleConcentrationsLandingV2({
                 ) : null}
                 <button className={v2.applyFilters} type="submit">Aplicar filtros</button>
               </div>
-            </form>
+            </MotorcycleConcentrationsFilterForm>
           </div>
 
           <div className={v2.resultsLanding}>
             {filteredEvents.length ? (
               <div aria-label={`Concentraciones moteras ${model.year}`} className={v2.eventGrid}>
-                {filteredEvents.map((event) => (
+                {visibleEvents.map((event, index) => (
                   <EventCard
+                    analyticsSource={isHistoricalLanding ? analyticsSource : undefined}
+                    className={isHistoricalLanding && !query.showAll && index >= MOTORCYCLE_MOBILE_LIMIT ? styles.mobileInitialHidden : undefined}
                     event={projectPreviewEvent({ ...event, vehicleType: getVehicleType(event) })}
                     key={event.id}
                     nowIso={nowIso}
@@ -163,21 +185,31 @@ export default function MotorcycleConcentrationsLandingV2({
               </div>
             )}
           </div>
+          {isHistoricalLanding && !query.showAll && filteredEvents.length > MOTORCYCLE_MOBILE_LIMIT ? (
+            <div className={`${styles.moreRow} ${filteredEvents.length <= MOTORCYCLE_DESKTOP_LIMIT ? styles.moreRowDesktopComplete : ""}`}>
+              <Link href={queryHref(pathname, preservedFilters, "eventos")}>Ver los {filteredEvents.length} eventos</Link>
+            </div>
+          ) : null}
         </div>
       </section>
 
       {model.pastEvents.length ? (
         <section aria-label={`Archivo de concentraciones ${model.year}`} className={styles.archive} id="archivo">
           <div className={v2.shell}>
-            <details className={v2.guideDisclosure} open={query.archiveAll || undefined}>
+            <RegionalTrackedDetails className={v2.guideDisclosure} eventName="open_motorcycle_concentrations_archive" open={query.archiveAll || undefined} region={`concentraciones-moteras-${model.year}`}>
               <summary>Archivo {model.year}: {model.pastEvents.length} {model.pastEvents.length === 1 ? "evento celebrado" : "eventos celebrados"}</summary>
               <div className={styles.archiveList}>
-                {archiveEvents.map((event) => <Link href={eventHref(event)} key={event.id}>{event.title} · {event.start}</Link>)}
+                {archiveEvents.map((event) => (
+                  <Link href={eventHref(event)} key={event.id}>
+                    {event.title} · {event.start}
+                    {isHistoricalLanding ? ` · ${[event.city, event.province].filter(Boolean).join(", ")}` : ""}
+                  </Link>
+                ))}
                 {!query.archiveAll && model.pastEvents.length > archiveEvents.length ? (
                   <Link href={queryHref(pathname, { archive: "all" }, "archivo")}>Ver archivo completo</Link>
                 ) : null}
               </div>
-            </details>
+            </RegionalTrackedDetails>
           </div>
         </section>
       ) : null}
@@ -206,6 +238,16 @@ export default function MotorcycleConcentrationsLandingV2({
               <nav aria-label="Zonas con concentraciones" className={v2.relatedLinks}>
                 <strong>Zonas con eventos</strong>
                 <div>{model.territories.map((territory) => <Link href={territory.href} key={territory.id}>{territory.label} · {territory.count}</Link>)}</div>
+              </nav>
+            ) : null}
+            {isHistoricalLanding && model.provinceCounts.length ? (
+              <nav aria-label="Provincias con concentraciones" className={v2.relatedLinks}>
+                <strong>Provincias</strong>
+                <div>{model.provinceCounts.map((province) => (
+                  <Link href={queryHref(pathname, { province: province.key })} key={province.key}>
+                    {province.label} · {province.count}
+                  </Link>
+                ))}</div>
               </nav>
             ) : null}
             <nav aria-label="Recursos moteros" className={v2.relatedLinks}>

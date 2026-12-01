@@ -17,6 +17,8 @@ import {
 } from "./redesign-v2-model";
 
 type EventCardProps = {
+  analyticsSource?: string;
+  className?: string;
   commercialLabel?: ReactNode;
   event: PreviewEvent;
   nowIso: string;
@@ -26,7 +28,7 @@ type EventCardProps = {
   routeMode?: "preview" | "public";
 };
 
-export default function EventCard({ commercialLabel, event, nowIso, featured = false, featuredLabel, resolvedImage, routeMode = "public" }: EventCardProps) {
+export default function EventCard({ analyticsSource, className, commercialLabel, event, nowIso, featured = false, featuredLabel, resolvedImage, routeMode = "public" }: EventCardProps) {
   const image = resolvedImage ?? resolveRedesignEventImage(event);
   const date = previewEventDateLabel(event);
   const publicHref = previewEventHref(event);
@@ -34,12 +36,12 @@ export default function EventCard({ commercialLabel, event, nowIso, featured = f
   const savedEvent = previewEventSavedSnapshot(event);
 
   return (
-    <article className={featured ? `${styles.eventCard} ${styles.eventCardFeatured}` : styles.eventCard}>
+    <article className={[styles.eventCard, featured ? styles.eventCardFeatured : "", className].filter(Boolean).join(" ")}>
       <TrackLink
         aria-label={`Ver ${event.title}`}
         className={styles.eventCardHitArea}
         eventName="click_event_detail"
-        eventParams={{ ...eventAnalyticsParams(event), source: "redesign_v2_home" }}
+        eventParams={{ ...eventAnalyticsParams(event), source: analyticsSource ?? "redesign_v2_home" }}
         href={href}
       >
         <span className={styles.visuallyHidden}>Ver {event.title}</span>
@@ -107,7 +109,7 @@ export default function EventCard({ commercialLabel, event, nowIso, featured = f
               directChildren
               event={savedEvent}
               saveOnly
-              source="redesign_v2_event_card"
+              source={analyticsSource ? `${analyticsSource}_favorite` : "redesign_v2_event_card"}
             />
           </div>
         </div>
