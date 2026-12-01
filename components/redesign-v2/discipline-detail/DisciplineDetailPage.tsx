@@ -265,6 +265,18 @@ export default function DisciplineDetailPage(props: DisciplineDetailPageProps) {
           </aside>
         ) : null}
 
+        {routeContext === "public" && model.definition.slug === "concentraciones" ? (
+          <aside aria-labelledby="concentraciones-papanoeladas-title" className={styles.trackdaysLinks}>
+            <div>
+              <h3 id="concentraciones-papanoeladas-title">Papanoeladas moteras 2026</h3>
+              <p>Consulta las convocatorias navideñas publicadas para diciembre.</p>
+            </div>
+            <nav aria-label="Agenda de papanoeladas" className={styles.trackdaysLinkList}>
+              <Link href="/papanoeladas-moteras-2026">Ver agenda de papanoeladas <span aria-hidden="true">→</span></Link>
+            </nav>
+          </aside>
+        ) : null}
+
         {model.items.length ? (
           <div aria-labelledby="discipline-detail-results" className={styles.eventGrid}>
             {model.items.map((item) => (

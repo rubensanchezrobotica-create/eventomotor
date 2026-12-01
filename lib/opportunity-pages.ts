@@ -10,6 +10,7 @@ import {
 import { absoluteMetadataTitle, SITE_NAME, SITE_URL } from "@/lib/seo";
 import { SEO_COMMUNITIES, matchesSeoCommunity } from "@/lib/seo-communities";
 import { normalizeSeoText } from "@/lib/seo-taxonomy";
+import { isPapanoeladaEvent } from "@/lib/concentrations/papanoeladas-model";
 import { canonicalPublicHref, PUBLIC_NAVIGATION } from "@/lib/public-navigation";
 
 type RegionalHighlight = {
@@ -520,6 +521,7 @@ const RAW_OPPORTUNITY_PAGES: OpportunityPage[] = [
     ],
     relatedLinks: [
       { label: "Concentraciones moteras 2027", href: "/concentraciones-moteras-2027" },
+      { label: "Papanoeladas moteras 2026", href: "/papanoeladas-moteras-2026" },
       { label: "Motoalmuerzos y matinales moteras 2026", href: "/motoalmuerzos-2026" },
       { label: "Eventos de motor este fin de semana", href: "/eventos-motor-este-fin-de-semana" },
       { label: "Disciplina Concentraciones", href: "/disciplinas/concentraciones" },
@@ -574,6 +576,39 @@ const RAW_OPPORTUNITY_PAGES: OpportunityPage[] = [
       event.id !== "batch-l14-5-concentracion-vehiculos-clasicos-pilas-2027-02-21"
       && isMotorcycleEventForYear(event, 2027)
       && isMotorcycleGatheringEvent(event),
+  },
+  {
+    slug: "papanoeladas-moteras-2026",
+    h1: "Papanoeladas moteras 2026",
+    title: "Papanoeladas moteras 2026 en España: fechas y calendario | EventoMotor",
+    description: "Descubre las papanoeladas moteras de diciembre de 2026. Consulta fechas, ciudades, horarios, inscripciones y rutas solidarias en España.",
+    eyebrow: "Agenda motera de diciembre",
+    lead: "Encuentra papanoeladas moteras publicadas para diciembre de 2026. Consulta cada convocatoria, su ubicación y la fuente disponible antes de salir.",
+    resultsTitle: "Próximas papanoeladas moteras",
+    intro: "Las papanoeladas reúnen a motoristas en citas navideñas, a menudo con rutas o fines solidarios. Esta agenda muestra convocatorias de diciembre de 2026 con fecha y fuente contrastada. Los horarios, puntos de salida y condiciones varían entre eventos: consulta cada ficha y su fuente antes de desplazarte.",
+    editorialBlocks: [
+      { title: "Convocatorias concretas", text: "La agenda se actualiza con eventos publicados y seleccionados por su temática motera navideña; no pretende cubrir todas las citas de España." },
+      { title: "Rutas y concentraciones", text: "Una papanoelada puede estar clasificada como ruta o concentración. La ficha explica el formato conocido de cada convocatoria." },
+      { title: "Datos prácticos", text: "Cuando una hora, recorrido o inscripción no está confirmado, consulta la fuente enlazada en la ficha para conocer posibles novedades." },
+    ],
+    usageSteps: [
+      { title: "Elige una fecha", text: "Revisa las próximas convocatorias y su ciudad o provincia." },
+      { title: "Confirma los detalles", text: "Abre la ficha y contrasta horarios, punto de encuentro y condiciones en la fuente disponible." },
+      { title: "Envía tu papanoelada", text: "Si organizas una cita motera navideña, puedes enviarla para revisión." },
+    ],
+    faqs: [
+      { question: "¿Dónde consultar papanoeladas moteras de 2026?", answer: "Esta agenda reúne las convocatorias de diciembre de 2026 publicadas en EventoMotor, con enlaces a sus fichas individuales." },
+      { question: "¿Todas las papanoeladas tienen horario e inscripción publicados?", answer: "No. Cada ficha muestra los datos disponibles; confirma horarios e inscripciones en la fuente de la convocatoria antes de asistir." },
+      { question: "¿Se incluyen rutas moteras navideñas?", answer: "Sí, cuando la convocatoria está identificada de forma inequívoca como papanoelada motera o equivalente." },
+      { question: "¿Qué ocurre con la agenda tras diciembre?", answer: "La página conserva las convocatorias de 2026 en un archivo de fechas pasadas, sin presentarlas como próximos eventos." },
+    ],
+    relatedLinks: [
+      { label: "Concentraciones moteras 2026", href: "/concentraciones-moteras-2026" },
+      { label: "Concentraciones moteras 2027", href: "/concentraciones-moteras-2027" },
+      { label: "Calendario general", href: PUBLIC_NAVIGATION.calendar },
+      { label: "Publicar evento", href: "/publicar-evento" },
+    ],
+    filter: (event) => isPapanoeladaEvent(event),
   },
   {
     slug: "motoalmuerzos-2026",
