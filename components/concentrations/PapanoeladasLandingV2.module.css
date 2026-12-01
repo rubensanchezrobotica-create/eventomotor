@@ -1,0 +1,5 @@
+@media (max-width: 520px) {
+  .root :global(#redesign-v2-interior-title) {
+    font-size: clamp(1.7rem, 8vw, 2.4rem);
+  }
+}
