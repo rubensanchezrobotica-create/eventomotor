@@ -9,7 +9,7 @@ import type { EventItem } from "@/types/event";
 
 const SEASON_YEAR = 2026;
 const DIRECT_TOPIC = /\b(?:papanoelad[ao]s?|papa\s*noelad[ao]s?|motonoelad[ao]s?|papa\s*noel\s*moter[ao]s?)\b/;
-const CHRISTMAS_TOPIC = /\b(?:navidad|navideñ[ao]s?|nadal|christmas)\b/;
+const CHRISTMAS_TOPIC = /\b(?:navidad|naviden[ao]s?|nadal|christmas)\b/;
 const TOY_RUN = /\btoy\s*run\b/;
 const ALLOWED_DISCIPLINES = new Set(["concentracion", "concentraciones", "rutas", "ruta", "encuentro", "quedada"]);
 const ALLOWED_SOURCES = new Set(["organizer", "organizador", "municipal", "municipality", "ayuntamiento", "federation", "federacion"]);
@@ -25,6 +25,7 @@ function hasDirectTopic(event: EventItem) {
 
 export function isPapanoeladaEvent(event: EventItem) {
   if (!isMotorcycleEventForYear(event, SEASON_YEAR)) return false;
+  if (normalized(event.country) !== "es") return false;
   if (!event.start.startsWith("2026-12-")) return false;
   if (!isValidIsoDate(event.end) || event.end < event.start) return false;
   if (normalized(event.vehicleType || event.vehicle_type) !== "moto") return false;

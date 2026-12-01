@@ -16,6 +16,7 @@ function event(id: string, title: string, start: string, overrides: Partial<Even
     city: "Madrid",
     province: "Madrid",
     region: "Madrid",
+    country: "ES",
     level: "",
     source: "Organizador",
     sourceUrl: "https://example.org/2026",
@@ -58,8 +59,18 @@ test("admite variantes temáticas inequívocas y Toy Run solo con contexto moter
   for (const title of ["Papá Noel motero", "Papa Noelada", "Papanoelada Moteira", "Motonoelada"]) {
     assert.equal(isPapanoeladaEvent(event(title, title, "2026-12-20")), true, title);
   }
-  assert.equal(isPapanoeladaEvent(event("toy", "Christmas Moto Toy Run", "2026-12-20")), true);
+  for (const title of ["Toy Run motera navideña 2026", "Toy Run motero navideño 2026", "Christmas Moto Toy Run"]) {
+    assert.equal(isPapanoeladaEvent(event(title, title, "2026-12-20")), true, title);
+  }
   assert.equal(isPapanoeladaEvent(event("toys", "Toy Run solidaria", "2026-12-20")), false);
+});
+
+test("limita la landing española a EventItem con país ES", () => {
+  const base = event("country", "Papanoelada motera", "2026-12-20");
+  assert.equal(isPapanoeladaEvent(base), true);
+  for (const country of ["PT", "FR", "ZZ", ""]) {
+    assert.equal(isPapanoeladaEvent({ ...base, country }), false, country || "missing");
+  }
 });
 
 test("excluye falsos positivos y fuentes o estados insuficientes", () => {
