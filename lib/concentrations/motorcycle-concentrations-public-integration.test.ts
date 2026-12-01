@@ -83,7 +83,7 @@ test("la vista V2 conserva filtros y parámetros de 2026, archivo, CTA y recurso
   assert.match(landing, /model\.territories\.map/);
   assert.match(landing, /model\.provinceCounts\.map/);
   assert.match(landing, /event\.city, event\.province/);
-  assert.match(landing, /RegionalTrackedDetails/);
+  assert.match(landing, /MotorcycleConcentrationsArchiveDetails/);
   assert.match(landing, /¿Organizas una concentración motera\?/);
   assert.match(landing, /page\.relatedLinks\.map/);
 });
@@ -91,15 +91,17 @@ test("la vista V2 conserva filtros y parámetros de 2026, archivo, CTA y recurso
 test("la vista V2 mantiene los identificadores de analítica y límites visuales de 2026", () => {
   const landing = source("components/concentrations/MotorcycleConcentrationsLandingV2.tsx");
   const form = source("components/concentrations/MotorcycleConcentrationsFilterForm.tsx");
+  const archive = source("components/concentrations/MotorcycleConcentrationsArchiveDetails.tsx");
   const css = source("components/concentrations/MotorcycleConcentrationsLandingV2.module.css");
   assert.match(landing, /MOTORCYCLE_DESKTOP_LIMIT/);
   assert.match(landing, /MOTORCYCLE_MOBILE_LIMIT/);
-  assert.match(landing, /open_motorcycle_concentrations_archive/);
+  assert.match(archive, /open_motorcycle_concentrations_archive/);
   assert.match(form, /filter_motorcycle_concentrations/);
   assert.match(landing, /analyticsSource=\{isHistoricalLanding \? analyticsSource : undefined\}/);
   assert.match(css, /\.mobileInitialHidden/);
   assert.match(css, /@media \(max-width: 700px\)/);
   assert.match(css, /\.monthLinks/);
+  assert.doesNotMatch(landing, /RegionalTrackedDetails|ConceptStaticHeader|ConceptFooter|RegionalEventCard/);
 });
 
 test("compatibilidad anual con ruta 2027 aislada y rutas vecinas intactas", () => {

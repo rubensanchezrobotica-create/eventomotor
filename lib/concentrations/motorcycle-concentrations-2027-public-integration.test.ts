@@ -81,7 +81,7 @@ test("la ruta 2027 conserva canonical propio y publica enlaces entre anualidades
   const v2Css = source("components/concentrations/MotorcycleConcentrationsLandingV2.module.css");
   assert.match(v2Css, /\.monthLinks \{[\s\S]*?display: grid;[\s\S]*?grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
   assert.match(v2Css, /last-child:nth-child\(odd\)/);
-  assert.doesNotMatch(v2Landing, /ConceptStaticHeader|ConceptFooter|ConceptStyles|RegionalEventCard|RegionalLanding\.module\.css/);
+  assert.doesNotMatch(v2Landing, /ConceptStaticHeader|ConceptFooter|ConceptStyles|RegionalEventCard|RegionalTrackedDetails|RegionalLanding\.module\.css/);
   assert.match(publicLanding, /eventFilter \? visibleEvents\.filter/);
   assert.match(publicLanding, /eventFilter\s*\? filterMotorcycleConcentrations\(model, query\)\s*: model\.upcomingEvents/);
   assert.match(publicLanding, /itemListElement: jsonLdEvents\.slice/);

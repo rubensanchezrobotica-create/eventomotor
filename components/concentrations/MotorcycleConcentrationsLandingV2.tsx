@@ -1,9 +1,9 @@
 import Link from "next/link";
 import TrackLink from "@/components/analytics/TrackLink";
 import MotorcycleConcentrationsAnalytics from "@/components/concentrations/MotorcycleConcentrationsAnalytics";
+import MotorcycleConcentrationsArchiveDetails from "@/components/concentrations/MotorcycleConcentrationsArchiveDetails";
 import MotorcycleConcentrationsFilterForm from "@/components/concentrations/MotorcycleConcentrationsFilterForm";
 import EventCard from "@/components/redesign-v2/EventCard";
-import RegionalTrackedDetails from "@/components/regions/RegionalTrackedDetails";
 import { assignV2HomeEventImages } from "@/components/redesign-v2/discipline-fallback-resolver";
 import { projectPreviewEvent } from "@/components/redesign-v2/redesign-v2-model";
 import { getVehicleType } from "@/lib/event-classification";
@@ -196,7 +196,7 @@ export default function MotorcycleConcentrationsLandingV2({
       {model.pastEvents.length ? (
         <section aria-label={`Archivo de concentraciones ${model.year}`} className={styles.archive} id="archivo">
           <div className={v2.shell}>
-            <RegionalTrackedDetails className={v2.guideDisclosure} eventName="open_motorcycle_concentrations_archive" open={query.archiveAll || undefined} region={`concentraciones-moteras-${model.year}`}>
+            <MotorcycleConcentrationsArchiveDetails className={v2.guideDisclosure} open={query.archiveAll || undefined} year={model.year}>
               <summary>Archivo {model.year}: {model.pastEvents.length} {model.pastEvents.length === 1 ? "evento celebrado" : "eventos celebrados"}</summary>
               <div className={styles.archiveList}>
                 {archiveEvents.map((event) => (
@@ -209,7 +209,7 @@ export default function MotorcycleConcentrationsLandingV2({
                   <Link href={queryHref(pathname, { archive: "all" }, "archivo")}>Ver archivo completo</Link>
                 ) : null}
               </div>
-            </RegionalTrackedDetails>
+            </MotorcycleConcentrationsArchiveDetails>
           </div>
         </section>
       ) : null}
