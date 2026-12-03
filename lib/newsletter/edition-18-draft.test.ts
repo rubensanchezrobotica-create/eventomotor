@@ -51,7 +51,9 @@ test("copy, dates and reservation do not leak Ed17", () => {
   for (const output of [national, madrid]) {
     assert.ok(output.html.includes(NEWSLETTER_EDITION_18_SUBJECT));
     assert.ok(output.html.includes(NEWSLETTER_EDITION_18_PREHEADER));
-    assert.ok(output.text.includes("EDICIÓN 18\n3 DICIEMBRE 2026"));
+    assert.ok(output.text.includes("EDICIÓN 18\n4–6 DICIEMBRE 2026"));
+    assert.ok(output.html.includes('alt="EventoMotor · La Agenda Motor · Edición 18 · 4–6 diciembre 2026"'));
+    assert.ok(!output.text.includes("EDICIÓN 18\n3 DICIEMBRE 2026"));
     assert.ok(output.html.includes("acceso gratuito para el público"));
     assert.ok(output.html.includes("52 marcas oficiales"));
     assert.ok(output.html.includes("78,84 kilómetros"));
@@ -97,7 +99,7 @@ test("asset dimensions, header opacity and official logo match the approved shap
   const header = readFileSync(resolve(root, "assets/eventomotor-header.png"));
   const headerStats = await sharp(header).stats();
   assert.ok(headerStats.channels.length < 4 || headerStats.channels[3].min === 255);
-  assert.equal(digest(header), "b02320eafc8d38155761df37c80bfa7c1c2024f3d192fbd78c75e977b57d3e0c");
+  assert.equal(digest(header), "72420e7782368d46f3cd6818d289f20c479c785a7924ec4fc2e09ed4eb59a7d9");
   assert.equal(manifest.find(({ file }) => file === "eventomotor-logo.png")?.sha256,
     "d68c8763f1651d942736399bd19d81390b54a7df9e3460a4841c48b752d8ccbc");
 });

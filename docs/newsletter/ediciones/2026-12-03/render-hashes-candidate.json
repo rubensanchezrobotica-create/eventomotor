@@ -1,8 +1,8 @@
 {
-  "status": "DRAFT_ONLY_HUMAN_QA_PENDING",
-  "html_national_sha256": "9584b1f3800efff60b66542adfed8951c078ac26f0dac22e21d65ebf36121f3e",
-  "text_national_sha256": "a974858914475cba71adb497e25e0c558e08e7bbedd5e554054e9653818d3627",
-  "html_madrid_sha256": "b2020d854a173065362dfe402056a290197ba8deed34b26431d98f67120ac608",
-  "text_madrid_sha256": "aba6ae8ade2295a0c7cb9441bd2c03c9ca149f9ba795a3eece2940cc30786423",
-  "asset_manifest_digest_candidate": "2b3da82024e92b46ff333fc97152480fd01fd3de2265d714cab696eeb53e9a23"
+  "status": "DRAFT_ONLY_HUMAN_QA_APPROVED_NO_OPERATIONAL_SEAL",
+  "html_national_sha256": "4e91fe2e45871170b59692bbf94820193316aec88ef624ee8ca255ff52c162dd",
+  "text_national_sha256": "00ddb1a2b3f3dbbba8d2d0e5a472a1e52081c5e22f75a387bd05af8d1c3480e4",
+  "html_madrid_sha256": "2fcb1b030feacdd6faecc22802f1c6d2162e4fd45882820f4d292b801d6c7db9",
+  "text_madrid_sha256": "5b7f888361d5cf00bae2937c1ba12f0fef66ebdbb693a9d1e90ac270d70304f0",
+  "asset_manifest_digest_candidate": "c175dc0c3ad4660a48e82d1b629258f1cc7a04e5ed5da7fabcc294bdb9fccbfe"
 }

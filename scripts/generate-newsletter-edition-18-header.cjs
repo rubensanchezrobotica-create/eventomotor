@@ -23,14 +23,14 @@ async function main() {
   if (referenceMeta.width !== width || referenceMeta.height !== height || logoMeta.width !== 520 || logoMeta.height !== 56) {
     throw new Error("Ed18 header: reference dimensions changed");
   }
-  const text = Buffer.from(`<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg"><text x="620" y="159" text-anchor="middle" fill="#cbd0d8" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" letter-spacing="3">LA AGENDA MOTOR · EDICIÓN 18 · 3 DICIEMBRE 2026</text></svg>`);
+  const text = Buffer.from(`<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg"><text x="620" y="159" text-anchor="middle" fill="#cbd0d8" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" letter-spacing="3">LA AGENDA MOTOR · EDICIÓN 18 · 4–6 DICIEMBRE 2026</text></svg>`);
   const output = await sharp({ create: { width, height, channels: 4, background } })
     .composite([{ input: logo, left: 360, top: 38 }, { input: text, left: 0, top: 0 }])
     .flatten({ background })
     .png({ compressionLevel: 9, adaptiveFiltering: true })
     .toBuffer();
   if (output.length > 300_000) throw new Error("Ed18 header: asset size limit exceeded");
-  await writeFile(outputPath, output, { flag: "wx" });
+  await writeFile(outputPath, output, { flag: "w" });
   console.log(JSON.stringify({ width, height, bytes: output.length, sha256: sha256(output) }));
 }
 
