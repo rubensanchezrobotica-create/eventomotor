@@ -1,0 +1,12 @@
+{
+  "archive": "EventoMotor_Ed18_assets_fotorrealistas.zip",
+  "archive_sha256": "487fdf053496270f344b59fc57d84604a5ab361c3f8abf19987181354aa706fd",
+  "assets": [
+    { "source": "01-enduroc-2026-hero.webp", "file": "01-enduroc-les-comes-hero.webp", "width": 1200, "height": 675, "bytes": 168004, "sha256": "74f2073b4331c802f4fdd9690380bd764af62fc249834c37fb9284008d7d39fb" },
+    { "source": "02-feria-automovil-valencia.webp", "file": "02-feria-automovil-valencia.webp", "width": 800, "height": 500, "bytes": 119650, "sha256": "5a2fff601c089208fcc9e360e47e0b988718e72afe3f25460c70826eb32b5997" },
+    { "source": "03-rallye-guia-de-isora.webp", "file": "03-rallye-guia-isora.webp", "width": 800, "height": 500, "bytes": 93178, "sha256": "4c9bb0d6c454fb6f913054f24cdb36cd13f05d273622676e4d7da8858feeed69" },
+    { "source": "04-lecont-trophy.webp", "file": "04-lecont-trophy-chiva.webp", "width": 800, "height": 500, "bytes": 86142, "sha256": "4a9115fd82e8f9788982fe11e997fa54a614172c5c449d6736e9e27497b3572c" },
+    { "source": "05-retromovil-madrid.webp", "file": "05-retromovil-madrid.webp", "width": 800, "height": 500, "bytes": 99212, "sha256": "ced40932d919aa27dea03c14ebb64cae3bee77f254daa4c47353fdc0b99c8056" },
+    { "source": "06-madrid-expo-camper-caravan.webp", "file": "06-madrid-expo-camper.webp", "width": 800, "height": 500, "bytes": 99138, "sha256": "ebdf5399bfc3bbeee50812279682c924dc6d4dd9e1df25f39450dddefb5b2829" }
+  ]
+}
