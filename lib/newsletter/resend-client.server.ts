@@ -29,6 +29,7 @@ export interface NewsletterResendClient {
 type FetchNewsletterResendClientOptions = {
   apiKey: string;
   timeoutMs?: number;
+  closeResponseOnExit?: boolean;
 };
 
 function isProviderMessageId(value: unknown): value is string {
@@ -84,6 +85,7 @@ async function readBoundedResponse(response: Response): Promise<string | null> {
 export class FetchNewsletterResendClient implements NewsletterResendClient {
   private readonly apiKey: string;
   private readonly timeoutMs: number;
+  private readonly closeResponseOnExit: boolean;
 
   constructor(options: FetchNewsletterResendClientOptions) {
     if (
@@ -100,6 +102,7 @@ export class FetchNewsletterResendClient implements NewsletterResendClient {
     }
     this.apiKey = options.apiKey;
     this.timeoutMs = timeoutMs;
+    this.closeResponseOnExit = options.closeResponseOnExit === true;
   }
 
   async sendEmail(
@@ -166,6 +169,9 @@ export class FetchNewsletterResendClient implements NewsletterResendClient {
         : { status: "provider_error", httpStatus: null };
     } finally {
       clearTimeout(timeout);
+      // V3 tears down unfinished HTTP bodies (e.g. 429 and oversized error
+      // responses) so an uncertain run can exit and audit without waiting on IO.
+      if (this.closeResponseOnExit) controller.abort();
     }
   }
 }

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- tsx must resolve edition-local TypeScript from the edition worktree. */
 // Executed from the edition worktree with its own tsx/Next module resolution.
 const path = require("node:path");
 const edition = Number(process.argv[2]);
@@ -6,25 +7,36 @@ if (!Number.isSafeInteger(edition) || edition < 1 || edition > 99 || !["meta", "
 const root = process.cwd();
 const get = (name) => require(path.join(root, "lib", "newsletter", `edition-${edition}-${name}.ts`));
 const prefix = `NEWSLETTER_EDITION_${edition}_`;
-const fn = (stem) => `${stem}Edition${edition}`;
 const json = (value) => process.stdout.write(JSON.stringify(value) + "\n");
 
 (async () => {
   const campaign = get("campaign");
+  const { FIRST_V3_EDITION, resolveCapacityPolicy } = await import("../../lib/newsletter/capacity-policy.mjs");
+  const policy = resolveCapacityPolicy(edition, campaign[`${prefix}CAPACITY_POLICY`]);
   const identity = campaign[`newsletterEdition${edition}CampaignIdentity`]();
   const content = get("content");
   const source = get("source.server");
-  content[`validateEdition${edition}SourceIntegrity`](await source[`loadNewsletterEdition${edition}Source`]());
+  const sealedSource = await source[`loadNewsletterEdition${edition}Source`]();
+  content[`validateEdition${edition}SourceIntegrity`](sealedSource);
   if (command === "meta") {
     const test = get("test-send");
     const render = get("render");
     const url = render[`${prefix}CANONICAL_UNSUBSCRIBE_URL`];
-    const header = (await source[`loadNewsletterEdition${edition}Source`]()).assets["eventomotor-header.png"];
+    const header = sealedSource.assets["eventomotor-header.png"];
     const channels = (await require(require.resolve("sharp", { paths: [root] }))(header).stats()).channels;
     const headerOpaque = channels.length < 4 || channels[3].min === 255;
     const urls = new Set();
     for (const variant of ["national", "madrid"]) {
       const output = render[`renderEdition${edition}Sendable`](variant, url);
+      if (edition >= FIRST_V3_EDITION) {
+        const fixture = "https://www.eventomotor.com/newsletter/unsubscribe?token=" + "x".repeat(43);
+        const personalized = content[`prepareEdition${edition}Content`](sealedSource, variant, fixture);
+        if (typeof url !== "string" || url === fixture || personalized.html !== output.html.replaceAll(url, fixture) ||
+            personalized.text !== output.text.replaceAll(url, fixture) ||
+            !personalized.html.includes(fixture) || !personalized.text.includes(fixture)) {
+          throw new Error("v3_personalized_render_mismatch");
+        }
+      }
       for (const match of output.html.matchAll(/href="(https:\/\/[^"]+)"/g)) {
         const link = match[1].replaceAll("&amp;", "&");
         if (!link.includes("/newsletter/unsubscribe") && link.includes("utm_")) urls.add(link);
@@ -39,8 +51,15 @@ const json = (value) => process.stdout.write(JSON.stringify(value) + "\n");
       testArm: test[`${prefix}TEST_ARMED_VALUE`],
       campaignConfirm: campaign[`${prefix}CAMPAIGN_CONFIRM_PHRASE`],
       campaignArm: campaign[`${prefix}CAMPAIGN_ARMED_VALUE`],
+      ...(edition >= FIRST_V3_EDITION ? { capacityPolicy: policy } : {}),
       headerOpaque,
     });
+  } else if (edition >= FIRST_V3_EDITION) {
+    const { createV3Repository } = await import("./v3-repository.mjs");
+    const client = require(path.join(root, "lib", "supabase.ts")).createSupabaseServerClient();
+    const repo = createV3Repository(client, edition, identity);
+    if (command === "preview") json({ identity, summary: await repo.preview(), status: "dry_run" });
+    else json(await repo.audit());
   } else if (command === "preview") {
     const server = get("campaign.server");
     const result = await server[`executeNewsletterEdition${edition}Campaign`]({
