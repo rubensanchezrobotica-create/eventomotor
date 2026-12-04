@@ -3,8 +3,12 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { existsSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { GateError, operate } from "./core.mjs";
 import { withSafeGet } from "./http.mjs";
+import { FIRST_V3_EDITION, V3_TIMING } from "../../lib/newsletter/capacity-policy.mjs";
+import { inspectResendQuota } from "../../lib/newsletter/resend-quota.mjs";
+import { runChildOnce } from "./runner-process.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const [action, ...argv] = process.argv.slice(2);
@@ -13,7 +17,7 @@ for (let i = 0; i < argv.length; i += 2) {
   if (!argv[i]?.startsWith("--") || argv[i + 1] === undefined || flags.has(argv[i])) throw new GateError("arguments_invalid");
   flags.set(argv[i], argv[i + 1]);
 }
-for (const name of flags.keys()) if (!["--edition", "--date", "--worktree", "--approval", "--variant"].includes(name)) throw new GateError("unknown_option");
+for (const name of flags.keys()) if (!["--edition", "--date", "--worktree", "--approval", "--variant", "--quota-evidence"].includes(name)) throw new GateError("unknown_option");
 const edition = Number(flags.get("--edition"));
 const date = flags.get("--date");
 const worktree = resolve(flags.get("--worktree") || join(here, "..", "..", "..", `eventomotor-newsletter-edition-${String(edition).padStart(2, "0")}`));
@@ -27,16 +31,43 @@ if (["CI", "VERCEL", "VERCEL_ENV"].some((key) => process.env[key] !== undefined)
 const baseEnv = { ...process.env };
 for (const key of ["CI", "VERCEL", "VERCEL_ENV"]) delete baseEnv[key];
 
-function child(script, args, env = {}) {
-  const result = spawnSync("node", ["--conditions=react-server", "--import", "tsx", script, ...args], {
-    cwd: worktree, env: { ...baseEnv, ...env }, encoding: "utf8", timeout: 30 * 60_000, maxBuffer: 1024 * 1024,
-    windowsHide: true,
+function child(script, args, env = {}, { timeout = 30 * 60_000, input } = {}) {
+  return runChildOnce("node", ["--conditions=react-server", "--import", "tsx", script, ...args], {
+    cwd: worktree, env: { ...baseEnv, ...env }, encoding: "utf8", timeout, input, maxBuffer: 1024 * 1024,
   });
-  if (result.error || result.status !== 0) throw new GateError("edition_runner_failed_or_uncertain_no_retry");
-  return result.stdout.trim();
+}
+let evidence;
+async function getEvidence() {
+  if (!flags.has("--quota-evidence")) return undefined;
+  if (evidence !== undefined) return evidence;
+  let file;
+  try {
+    file = await open(resolve(flags.get("--quota-evidence")), "r");
+    const buffer = Buffer.alloc(8193);
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.size > 8192) throw new Error();
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
+    if (bytesRead > 8192) throw new Error();
+    evidence = JSON.parse(buffer.subarray(0, bytesRead).toString("utf8"));
+    if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) throw new Error();
+    return evidence;
+  } catch { throw new GateError("dashboard_evidence_unreadable"); }
+  finally { await file?.close(); }
+}
+async function runV3(action, meta, before) {
+  const input = JSON.stringify({ action, edition, date, approval: flags.get("--approval"), meta, before, evidence: await getEvidence() });
+  const answer = child(join(here, "v3-entry.cjs"), [], {
+    NEWSLETTER_MODE: "live", NEWSLETTER_MAIL_TRANSPORT: "resend", NEWSLETTER_PUBLIC_LAUNCH_ENABLED: "public-newsletter-live",
+    [`NEWSLETTER_EDITION_${edition}_CAMPAIGN_ARMED`]: meta.campaignArm,
+  }, { input, timeout: action === "send" ? V3_TIMING.hardTimeoutMs : 120_000 });
+  let result;
+  try { result = JSON.parse(answer); } catch { throw new GateError("v3_runner_result_uncertain_no_retry"); }
+  if (result?.invokedOnce !== true) throw new GateError("v3_runner_result_uncertain_no_retry");
+  return result;
 }
 function bridge(command) {
-  const out = child(join(here, "edition-bridge.cjs"), [String(edition), command]);
+  const out = child(join(here, "edition-bridge.cjs"), [String(edition), command], {},
+    edition >= FIRST_V3_EDITION ? { timeout: 60_000 } : undefined);
   try { return JSON.parse(out); } catch { throw new GateError("edition_bridge_output_invalid"); }
 }
 function parseKeyValue(output) {
@@ -49,6 +80,15 @@ function parseKeyValue(output) {
 }
 const adapter = {
   meta: () => bridge("meta"),
+  async quota(meta, count) {
+    let quotaEvidence;
+    try { quotaEvidence = await getEvidence(); }
+    catch { return { status: "blocked", reason: "dashboard_evidence_unreadable" }; }
+    return inspectResendQuota({
+      count, campaignKey: meta.campaignKey,
+      apiKey: process.env.NEWSLETTER_RESEND_API_KEY, evidence: quotaEvidence,
+    });
+  },
   preview: () => {
     if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) throw new GateError("supabase_credential_unavailable");
     return bridge("preview");
@@ -89,14 +129,15 @@ const adapter = {
       NEWSLETTER_MODE: "test", NEWSLETTER_MAIL_TRANSPORT: "resend",
       NEWSLETTER_TEST_RECIPIENT_ALLOWLIST: meta.testRecipient,
       [`NEWSLETTER_EDITION_${edition}_TEST_SEND_ARMED`]: meta.testArm,
-    });
+    }, edition >= FIRST_V3_EDITION ? { timeout: 120_000 } : undefined);
     const values = parseKeyValue(output);
     if (values.get("PROVIDER_CALL_COUNT") !== "1" || values.get("PROVIDER_ACCEPTED") !== "YES" ||
         !values.get("PROVIDER_MESSAGE_ID")) throw new GateError("test_result_uncertain_no_retry");
     return { status: "accepted", messageId: values.get("PROVIDER_MESSAGE_ID"), recipient: meta.testRecipient };
   },
-  async prepare(meta) {
+  async prepare(meta, before) {
     if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) throw new GateError("supabase_credential_unavailable");
+    if (edition >= FIRST_V3_EDITION) return runV3("prepare", meta, before);
     child(join(worktree, "scripts", `send-newsletter-edition-${edition}.ts`), [
       "--prepare-only", "--confirm-edition", meta.campaignKey, "--confirm-phrase", meta.campaignConfirm,
     ], {
@@ -108,6 +149,7 @@ const adapter = {
   },
   async send(meta, audit) {
     if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY || !process.env.NEWSLETTER_RESEND_API_KEY) throw new GateError("production_credential_unavailable");
+    if (edition >= FIRST_V3_EDITION) return runV3("send", meta, audit);
     child(join(worktree, "scripts", `send-newsletter-edition-${edition}.ts`), [
       "--send-prepared", "--limit", String(audit.deliveryCount), "--confirm-edition", meta.campaignKey,
       "--confirm-phrase", meta.campaignConfirm, "--confirm-campaign-id", audit.campaignId,

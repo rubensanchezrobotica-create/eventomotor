@@ -1,3 +1,5 @@
+import { assertRpcCapacity, capacityDiagnostic, LEGACY_CAPACITY, resolveCapacityPolicy, validV3Date } from "../../lib/newsletter/capacity-policy.mjs";
+
 export class GateError extends Error {
   constructor(code, audit = null) { super(code); this.name = "GateError"; this.code = code; this.audit = audit; }
 }
@@ -7,7 +9,17 @@ const integer = (value) => Number.isSafeInteger(value) && value >= 0;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const hash = /^[0-9a-f]{64}$/;
 
+const policyOf = (meta) => {
+  try { return resolveCapacityPolicy(meta.edition, meta.capacityPolicy); }
+  catch { fail("capacity_policy_missing_or_mismatch"); }
+};
+const checkRpc = (meta, data) => {
+  try { assertRpcCapacity(policyOf(meta), data); }
+  catch { fail("rpc_capacity_policy_mismatch"); }
+};
+
 export function validateMeta(meta, edition, date) {
+  if (policyOf(meta) !== LEGACY_CAPACITY && !validV3Date(date)) fail("v3_edition_date_invalid");
   if (meta.edition !== edition || meta.date !== date || meta.campaignKey !== `agenda_motor_${date.replaceAll("-", "_")}`) fail("edition_identity_mismatch");
   if (!meta.subject || !meta.assets?.length || !meta.urls?.length) fail("metadata_incomplete");
   for (const key of ["htmlSha256", "textSha256", "contentManifestDigest"]) if (!hash.test(meta.identity?.[key] || "")) fail("canonical_hash_missing");
@@ -17,17 +29,19 @@ export function validateMeta(meta, edition, date) {
   return meta;
 }
 
-export function validatePreview(row, meta) {
+export function validatePreview(row, meta, { diagnostic = false } = {}) {
   if (!row || row.identity?.editionKey !== meta.campaignKey || row.identity?.subject !== meta.subject ||
       row.identity?.htmlSha256 !== meta.identity.htmlSha256 ||
       row.identity?.textSha256 !== meta.identity.textSha256 ||
       row.identity?.contentManifestDigest !== meta.identity.contentManifestDigest) fail("preview_identity_mismatch");
   const s = row.summary;
   if (!s) fail("preview_missing");
+  checkRpc(meta, s);
   for (const key of ["eligibleCount", "nationalCount", "madridCount", "excludedCount", "duplicateCount", "invalidCount", "preparedCount", "sendingCount", "acceptedCount", "failedCount", "unknownCount", "retryableCount"]) {
     if (!integer(s[key])) fail("preview_counter_invalid");
   }
-  if (s.nationalCount + s.madridCount !== s.eligibleCount || s.eligibleCount > 500 || s.duplicateCount || s.invalidCount) fail("preview_audience_gate");
+  if (s.nationalCount + s.madridCount !== s.eligibleCount ||
+      (!diagnostic && s.eligibleCount > policyOf(meta).maxRecipients) || s.duplicateCount || s.invalidCount) fail("preview_audience_gate");
   return s;
 }
 
@@ -37,12 +51,13 @@ export function requireFreshPreview(s) {
       s.failedCount || s.unknownCount || s.retryableCount) fail("campaign_not_fresh");
 }
 
-export function validateAudit(a, meta) {
+export function validateAudit(a, meta, { diagnostic = false } = {}) {
   if (!a || !uuid.test(a.campaignId || "") || !a.audienceFrozenAt) fail("snapshot_missing");
+  checkRpc(meta, a);
   for (const key of ["deliveryCount", "preparedCount", "sendingCount", "acceptedCount", "failedCount", "unknownCount", "nationalCount", "madridCount", "duplicateSubscriberCount", "duplicateEmailCount", "invalidVariantCount"]) {
     if (!integer(a[key])) fail("snapshot_counter_invalid");
   }
-  if (a.deliveryCount < 1 || a.deliveryCount > 500 ||
+  if (a.deliveryCount < 1 || (!diagnostic && a.deliveryCount > policyOf(meta).maxRecipients) ||
       a.nationalCount + a.madridCount !== a.deliveryCount ||
       a.preparedCount + a.sendingCount + a.acceptedCount + a.failedCount + a.unknownCount !== a.deliveryCount ||
       a.duplicateSubscriberCount || a.duplicateEmailCount || a.invalidVariantCount) fail("snapshot_inconsistent");
@@ -52,6 +67,18 @@ export function validateAudit(a, meta) {
 export function requirePrepared(a) {
   if (a.campaignStatus !== "prepared" || a.preparedCount !== a.deliveryCount ||
       a.sendingCount || a.acceptedCount || a.failedCount || a.unknownCount) fail("campaign_not_prepared");
+}
+
+async function quotaDiagnostic(adapter, meta, count) {
+  if (typeof adapter.quota !== "function") return { status: "blocked", reason: "quota_adapter_unavailable" };
+  if (count < 1) return { status: "blocked", reason: "audience_empty" };
+  return adapter.quota(meta, count);
+}
+
+async function requireQuota(adapter, meta, count) {
+  const quota = await quotaDiagnostic(adapter, meta, count);
+  if (quota?.status !== "ready") fail(quota?.reason || "quota_unverifiable");
+  return quota;
 }
 
 function aggregateAudit(a) {
@@ -72,28 +99,44 @@ async function auditAfterUncertainty(adapter, meta) {
 
 export async function operate(action, adapter, { edition, date, approval } = {}) {
   const meta = validateMeta(await adapter.meta(), edition, date);
+  const policy = policyOf(meta);
+  const v3 = policy !== LEGACY_CAPACITY;
+  const diagnostic = { diagnostic: v3 };
   const result = { action, edition, campaignKey: meta.campaignKey };
   if (action === "status") {
     const row = await adapter.preview();
-    result.preview = validatePreview(row, meta);
+    result.preview = validatePreview(row, meta, diagnostic);
+    if (v3) {
+      result.capacity = capacityDiagnostic(policy, result.preview.eligibleCount);
+      result.quota = { status: "not_checked", reason: "run_preview_to_check_quota" };
+      result.readyToPrepare = false;
+    }
     return result;
   }
   if (action === "preview") {
     await adapter.verifyAssets(meta);
     await adapter.verifyLinks(meta);
     const row = await adapter.preview();
-    result.preview = validatePreview(row, meta);
+    result.preview = validatePreview(row, meta, diagnostic);
     result.readyToPrepare = (() => { try { requireFreshPreview(result.preview); return true; } catch { return false; } })();
+    if (v3) {
+      result.capacity = capacityDiagnostic(policy, result.preview.eligibleCount);
+      result.quota = result.capacity.excess ? { status: "not_checked", reason: "audience_over_capacity" }
+        : await quotaDiagnostic(adapter, meta, result.preview.eligibleCount);
+      result.readyToPrepare &&= !result.capacity.excess && result.quota.status === "ready";
+    }
     return result;
   }
   if (action === "audit") {
-    result.audit = validateAudit(await adapter.audit(), meta);
+    result.audit = validateAudit(await adapter.audit(), meta, diagnostic);
+    if (v3) result.capacity = capacityDiagnostic(policy, result.audit.deliveryCount);
     return result;
   }
   if (action === "report") {
     const row = await adapter.preview();
-    result.preview = validatePreview(row, meta);
-    if (result.preview.campaignId) result.audit = validateAudit(await adapter.audit(), meta);
+    result.preview = validatePreview(row, meta, diagnostic);
+    if (result.preview.campaignId) result.audit = validateAudit(await adapter.audit(), meta, diagnostic);
+    if (v3) result.capacity = capacityDiagnostic(policy, result.audit?.deliveryCount ?? result.preview.eligibleCount);
     return result;
   }
   if (action === "test") {
@@ -113,7 +156,8 @@ export async function operate(action, adapter, { edition, date, approval } = {})
     const before = validatePreview(row, meta);
     requireFreshPreview(before);
     result.before = before;
-    try { result.prepare = await adapter.prepare(meta); }
+    if (v3) result.quota = await requireQuota(adapter, meta, before.eligibleCount);
+    try { result.prepare = await adapter.prepare(meta, before); }
     catch { fail("prepare_uncertain_no_retry", await auditAfterUncertainty(adapter, meta)); }
     const a = validateAudit(await adapter.audit(), meta);
     requirePrepared(a);
@@ -127,10 +171,17 @@ export async function operate(action, adapter, { edition, date, approval } = {})
     requirePrepared(before);
     if (approval !== `SEND:${meta.campaignKey}:${before.campaignId}:${before.deliveryCount}`) fail("send_authorization_missing");
     result.before = before;
+    if (v3) {
+      await adapter.verifyAssets(meta);
+      await adapter.verifyLinks(meta);
+      result.quota = await requireQuota(adapter, meta, before.deliveryCount);
+    }
     try { result.send = await adapter.send(meta, before); }
     catch { fail("send_uncertain_no_retry", await auditAfterUncertainty(adapter, meta)); }
     result.audit = validateAudit(await adapter.audit(), meta);
-    if (result.audit.campaignId !== before.campaignId || result.audit.deliveryCount !== before.deliveryCount) fail("post_send_snapshot_mismatch", aggregateAudit(result.audit));
+    if (result.audit.campaignId !== before.campaignId || result.audit.deliveryCount !== before.deliveryCount ||
+        (v3 && (result.audit.nationalCount !== before.nationalCount || result.audit.madridCount !== before.madridCount ||
+          result.audit.audienceFrozenAt !== before.audienceFrozenAt))) fail("post_send_snapshot_mismatch", aggregateAudit(result.audit));
     if (result.audit.campaignStatus !== "completed" ||
         result.audit.acceptedCount !== result.audit.deliveryCount ||
         result.audit.preparedCount || result.audit.sendingCount ||
