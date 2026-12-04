@@ -9,6 +9,8 @@ export type NotificationSummary = {
   kind: NotificationKind;
   state: NotificationState;
   attempts: number;
+  public_checks: number;
+  last_public_check_at: string | null;
   last_attempt_at: string | null;
   last_error: string | null;
   can_retry: boolean;
@@ -18,12 +20,13 @@ export type NotificationDashboard = {
   jobs: NotificationSummary[];
   overdue: string[];
   transportReady: boolean;
+  lastScheduledRun: string | null;
 };
 
 export type NotificationJob = {
   id: string;
   kind: NotificationKind;
-  attempt: number;
+  attempts: number;
   lease: string;
   submission_id: string;
   contact_email: string;

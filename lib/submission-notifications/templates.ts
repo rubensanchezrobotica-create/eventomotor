@@ -32,7 +32,7 @@ function location(city: string | null, province: string | null, venue?: string |
 export function buildSubmissionMail(job: NotificationJob, settings: { from: string; admin: string; replyTo: string }): MailPayload | null {
   const internal = job.kind === "admin_received" || job.kind === "admin_reminder";
   const published = job.kind === "organizer_published";
-  const recipient = internal ? settings.admin : job.contact_email;
+  const recipient = internal ? settings.admin : job.contact_email.trim().toLowerCase();
   if (![recipient, settings.from, settings.replyTo].every(isMailbox)) return null;
 
   const name = line((published ? job.event_title : job.name) || job.name);

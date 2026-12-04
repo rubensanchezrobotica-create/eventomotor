@@ -10,6 +10,7 @@ on:
       - "components/admin/EventSubmissionsAdmin.tsx"
       - "lib/submission-notifications/**"
       - "database/migrations/20261204110000_event_submission_notifications.sql"
+      - "database/checks/submission-notifications-*.sql"
       - "tests/submission-notifications/**"
       - ".github/workflows/submission-notifications.yml"
 permissions:
@@ -19,7 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      EVENT_SUBMISSION_MAIL_ENABLED: "false"
+      EVENT_SUBMISSION_INTAKE_ENABLED: "false"
+      EVENT_SUBMISSION_MAIL_TRANSPORT: disabled
     steps:
       - uses: actions/checkout@v7
         with:

@@ -5,7 +5,7 @@ import { eventPublicUrl, isSubmissionId } from "@/lib/submission-notifications/m
 import {
   publishedEventIsReadable,
   scheduleSubmissionMail,
-  submissionMailEnabled,
+  submissionIntakeEnabled,
   submissionMailSettings,
 } from "@/lib/submission-notifications/service.server";
 
@@ -70,7 +70,7 @@ export async function GET(request: Request) {
       return jsonError(error.message, 500);
     }
 
-    const dashboard = submissionMailEnabled() ? await supabase.rpc("submission_mail_dashboard") : null;
+    const dashboard = submissionIntakeEnabled() ? await supabase.rpc("submission_mail_dashboard") : null;
     return Response.json({
       ok: true,
       submissions: (data ?? []) as EventSubmissionRow[],
@@ -100,10 +100,9 @@ export async function PATCH(request: Request) {
     }
 
     if (payload.retryNotificationId !== undefined) {
-      if (!submissionMailEnabled() || !isSubmissionId(payload.retryNotificationId)) {
+      if (!submissionIntakeEnabled() || !isSubmissionId(payload.retryNotificationId)) {
         return jsonError("El reintento no está disponible.", 409);
       }
-      if (!submissionMailSettings()) return jsonError("El transporte de correo no está configurado.", 503);
       const { data, error } = await createAdminClient().rpc("submission_mail_retry", {
         p_id: payload.retryNotificationId, p_submission_id: id,
       });
@@ -114,17 +113,17 @@ export async function PATCH(request: Request) {
     }
 
     if (payload.eventId !== undefined) {
-      if (!submissionMailEnabled() || status !== "imported" || typeof payload.eventId !== "string"
+      if (!submissionIntakeEnabled() || status !== "imported" || typeof payload.eventId !== "string"
         || !/^[a-zA-Z0-9_-]{1,250}$/.test(payload.eventId)) {
         return jsonError("Se necesita un evento válido para conciliar la solicitud.", 400);
       }
       const supabase = createAdminClient();
-      const { data: event, error: findError } = await supabase.from("events").select("slug")
+      const { data: event, error: findError } = await supabase.from("events").select("slug,title,start_date,end_date")
         .eq("id", payload.eventId).eq("visible", true).maybeSingle();
       if (findError) return jsonError("No se pudo comprobar el evento publicado.", 500);
       const url = eventPublicUrl(event?.slug ?? null);
-      if (!url || !(await publishedEventIsReadable(url))) {
-        return jsonError("La ficha debe responder en su URL canónica antes de conciliar.", 409);
+      if (!event || !url || !(await publishedEventIsReadable(url, { title: event.title, start: event.start_date, end: event.end_date }))) {
+        return jsonError("La ficha y sus datos de evento deben estar disponibles en la URL canónica antes de conciliar.", 409);
       }
       const { error } = await supabase.rpc("submission_mail_reconcile", {
         p_submission_id: id, p_event_id: payload.eventId,
@@ -134,7 +133,7 @@ export async function PATCH(request: Request) {
       return Response.json({ ok: true, eventUrl: url });
     }
 
-    if (submissionMailEnabled() && status === "imported") {
+    if (submissionIntakeEnabled() && status === "imported") {
       return jsonError("Para importar, publica el borrador o concilia una ficha pública mediante su ID.", 409);
     }
 

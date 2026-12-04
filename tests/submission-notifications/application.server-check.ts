@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { Webhook } from "svix";
 import { POST as submitDelivery } from "../../app/api/webhooks/submission-notifications/route";
 import { buildSubmissionMail } from "../../lib/submission-notifications/templates";
 import { sendSubmissionMail } from "../../lib/submission-notifications/delivery.server";
-import { publishedEventIsReadable, submissionIntakeKeys, submissionMailSettings } from "../../lib/submission-notifications/service.server";
+import {
+  legacySubmissionMailEnabled, processSubmissionMail, publishedEventIsReadable, submissionIntakeKeys,
+  submissionMailSettings, submissionRecipientLimit, submissionWebhookSettings,
+} from "../../lib/submission-notifications/service.server";
 import type { NotificationJob } from "../../lib/submission-notifications/model";
 
 const id = "3a46072f-f1d8-4ceb-bc02-055876dc7d39";
 const job: NotificationJob = {
-  id, kind: "admin_received", attempt: 1, lease: id, submission_id: id, contact_email: "solicitante@example.test",
+  id, kind: "admin_received", attempts: 0, lease: id, submission_id: id, contact_email: "solicitante@example.test",
   name: "Rally de prueba <img src=x>\r\nBcc: extra@example.test", starts: "2027-01-10", ends: null,
   city: "Madrid", province: "Madrid", venue: "Circuito de prueba", discipline: "Rally", organizer: "Club de prueba",
   source: 'https://example.test/<script>', poster: "https://example.test/cartel.jpg",
@@ -60,14 +63,24 @@ test("el proveedor devuelve aceptación, timeout, fallo y 429 sin datos sensible
   assert.deepEqual(await sendSubmissionMail("fake", id, mail, slow, 3), { result: "uncertain", code: "provider_timeout" });
 });
 
-test("exige canonical público antes de confirmar la publicación", async () => {
+test("exige un único canonical y los datos del Event antes de confirmar la publicación", async () => {
   const url = "https://www.eventomotor.com/evento/rally-de-prueba";
-  const ssr = (canonical: string) => async () => new Response('<link rel="canonical" href="' + canonical + '"/>', {
+  const expected = { title: "Rally de prueba", start: "2027-01-10", end: "2027-01-11" };
+  const schema = { "@type": "Event", url, name: expected.title, startDate: expected.start, endDate: expected.end };
+  const script = (data: object) => `<script type='application/ld+json'>${JSON.stringify(data)}</script>`;
+  const link = `<link href='${url}' media=all rel=canonical>`;
+  const ssr = (html: string) => async () => new Response(html, {
     headers: { "content-type": "text/html; charset=utf-8" },
   });
-  assert.equal(await publishedEventIsReadable(url, ssr(url)), true);
-  assert.equal(await publishedEventIsReadable(url, ssr(url + "-duplicado")), false);
-  assert.equal(await publishedEventIsReadable(url, async () => new Response(null, { status: 404 })), false);
+  assert.equal(await publishedEventIsReadable(url, expected, ssr(link + script(schema))), true);
+  for (const html of [
+    link, link + link + script(schema), link.replace(url, url + "-duplicado") + script(schema),
+    link + script({ ...schema, name: "Otro evento" }), link + script({ ...schema, startDate: "2026-01-10" }),
+    link + script({ ...schema, eventStatus: "https://schema.org/EventCancelled" }),
+    link + script({ ...schema, url: url + "-duplicado" }), link + "<script type='application/ld+json'>{</script>",
+  ]) assert.equal(await publishedEventIsReadable(url, expected, ssr(html)), false);
+  assert.equal(await publishedEventIsReadable(url, expected, async () => new Response(null, { status: 404 })), false);
+  assert.equal(await publishedEventIsReadable(url, expected, async () => { throw new DOMException("timeout", "TimeoutError"); }), false);
 });
 
 test("claves de admisión estables, separadas y sin correo en claro", () => {
@@ -78,37 +91,96 @@ test("claves de admisión estables, separadas y sin correo en claro", () => {
   assert.equal(auth.p_recipient_key, otherClient.p_recipient_key);
   assert.notEqual(auth.p_client_key, otherClient.p_client_key);
   assert.doesNotMatch(JSON.stringify(auth), /@|127\.0\.0\.1/);
+  for (const delta of [
+    { poster_url: "https://example.test/cartel.jpg" }, { description: "Programa\n10:00 — Salida" },
+    { end_date: "2027-01-11" }, { venue: "Ruta norte" }, { ticket_url: "https://example.test/inscripcion" },
+  ]) {
+    const changed = submissionIntakeKeys({ ...payload, ...delta }, "127.0.0.1", "fixture-secret-only");
+    assert.notEqual(auth.p_fingerprint, changed.p_fingerprint);
+    assert.equal(auth.p_event_key, changed.p_event_key);
+  }
+  assert.equal(submissionRecipientLimit("8"), 8);
+  assert.equal(submissionRecipientLimit("32"), 5);
 });
 
 test("sin credenciales transaccionales y en Preview no se activa Resend", () => {
   assert.equal(submissionMailSettings(), null);
 });
 
-test("el webhook verifica firma y remitente y solo registra la entrega transaccional", async (t) => {
-  const values = {
-    VERCEL_ENV: "production",
-    EVENT_SUBMISSION_MAIL_ENABLED: "true",
-    EVENT_SUBMISSION_MAIL_FROM: "transaccional@example.test",
-    EVENT_SUBMISSION_MAIL_ADMIN: "operaciones@example.test",
-    EVENT_SUBMISSION_RESEND_API_KEY: "re_fixture_key_never_used_for_sending",
-    EVENT_SUBMISSION_RESEND_WEBHOOK_SECRET: "whsec_" + Buffer.alloc(32, 7).toString("base64"),
-    NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:55335",
-    SUPABASE_SERVICE_ROLE_KEY: "fixture-db-credential",
-  };
-  const old = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
-  Object.assign(process.env, values);
+const envFixture = {
+  VERCEL_ENV: "production",
+  EVENT_SUBMISSION_INTAKE_ENABLED: "true",
+  EVENT_SUBMISSION_MAIL_TRANSPORT: "canary",
+  EVENT_SUBMISSION_WORKER_PAUSED: "false",
+  EVENT_SUBMISSION_REMINDERS_ENABLED: "true",
+  EVENT_SUBMISSION_LEGACY_SMTP_ENABLED: "true",
+  EVENT_SUBMISSION_MAIL_FROM: "transaccional@example.test",
+  EVENT_SUBMISSION_MAIL_ADMIN: "operaciones@example.test",
+  EVENT_SUBMISSION_MAIL_CANARY_TO: "operaciones@example.test",
+  EVENT_SUBMISSION_MAIL_CANARY_SUBMISSION_ID: id,
+  EVENT_SUBMISSION_RESEND_API_KEY: "re_fixture_key_never_used_for_sending",
+  EVENT_SUBMISSION_RESEND_WEBHOOK_SECRET: "whsec_" + Buffer.alloc(32, 7).toString("base64"),
+  NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:55335",
+  SUPABASE_SERVICE_ROLE_KEY: "fixture-db-credential",
+};
+
+function installTestEnv(t: TestContext) {
+  const old = Object.fromEntries(Object.keys(envFixture).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, envFixture);
   t.after(() => {
     for (const [key, value] of Object.entries(old)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
   });
+}
+
+test("desacopla admisión, pausa, SMTP y recepción de entregas", async (t) => {
+  installTestEnv(t);
+  const calls = t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    assert.match(String(input), /^http:\/\/127\.0\.0\.1:55335\/rest\/v1\/rpc\/submission_mail_(maintain|claim)$/);
+    if (String(input).endsWith("_claim")) {
+      assert.deepEqual(JSON.parse(String(init?.body)), {
+        p_submission_id: id, p_canary_contact: "operaciones@example.test", p_reminders: false,
+      });
+    }
+    return Response.json(null);
+  });
+  assert.equal(legacySubmissionMailEnabled(), false);
+  assert.equal(submissionMailSettings()?.canaryId, id);
+  assert.deepEqual(await processSubmissionMail({ limit: 3 }), { processed: 0, state: "canary" });
+  assert.equal(calls.mock.callCount(), 2);
+  assert.deepEqual(await processSubmissionMail({ limit: 3, submissionId: "otro-id" }), { processed: 0, state: "canary" });
+  assert.equal(calls.mock.callCount(), 2);
+  process.env.EVENT_SUBMISSION_WORKER_PAUSED = "true";
+  assert.deepEqual(await processSubmissionMail({ limit: 3 }), { processed: 0, state: "paused" });
+  assert.equal(calls.mock.callCount(), 3); // Housekeeping and heartbeat only.
+  assert.ok(submissionWebhookSettings());
+  process.env.EVENT_SUBMISSION_WORKER_PAUSED = "false";
+  process.env.EVENT_SUBMISSION_MAIL_CANARY_SUBMISSION_ID = "";
+  assert.equal(submissionMailSettings(), null);
+  process.env.EVENT_SUBMISSION_MAIL_TRANSPORT = "resend";
+  assert.equal(submissionMailSettings(), null); // Leftover allowlist fails closed.
+  process.env.EVENT_SUBMISSION_MAIL_CANARY_TO = "";
+  assert.ok(submissionMailSettings());
+  process.env.EVENT_SUBMISSION_INTAKE_ENABLED = "false";
+  assert.equal(submissionMailSettings(), null);
+  assert.equal(legacySubmissionMailEnabled(), true);
+  process.env.EVENT_SUBMISSION_LEGACY_SMTP_ENABLED = "false";
+  assert.equal(legacySubmissionMailEnabled(), false);
+  process.env.VERCEL_ENV = "preview";
+  assert.equal(submissionWebhookSettings(), null);
+});
+
+test("el webhook verifica firma y remitente y solo registra la entrega transaccional", async (t) => {
+  installTestEnv(t);
+  process.env.EVENT_SUBMISSION_WORKER_PAUSED = "true";
   const called = t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
     assert.equal(String(input), "http://127.0.0.1:55335/rest/v1/rpc/submission_mail_delivery");
     assert.equal(JSON.parse(String(init?.body)).p_type, "delivered");
     return Response.json(true);
   });
-  const verifier = new Webhook(values.EVENT_SUBMISSION_RESEND_WEBHOOK_SECRET);
+  const verifier = new Webhook(envFixture.EVENT_SUBMISSION_RESEND_WEBHOOK_SECRET);
   const now = new Date();
   const makeRequest = (from: string, signed: boolean) => {
     const body = JSON.stringify({ type: "email.delivered", created_at: now.toISOString(), data: { email_id: id, from } });

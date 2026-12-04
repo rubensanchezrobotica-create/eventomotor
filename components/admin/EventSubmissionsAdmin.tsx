@@ -122,7 +122,7 @@ const MAIL_ERRORS: Record<string, string> = {
   provider_timeout: "Tiempo de espera agotado",
   provider_unreachable: "Proveedor inaccesible",
   provider_rate_limit: "Límite del proveedor",
-  public_page_pending: "La ficha pública todavía no responde",
+  public_page_pending: "La ficha pública todavía no se ha verificado",
   bounced: "Correo rebotado",
   complained: "Reclamación del destinatario",
   suppressed: "Correo suprimido por el proveedor",
@@ -730,6 +730,10 @@ export default function EventSubmissionsAdmin() {
                   Mostrando {filteredSubmissions.length} de {submissions.length}. Pendientes: {counts.pending || 0}.
                   {notifications ? ` Más de 24 horas laborables: ${notifications.overdue.length}.` : ""}
                 </p>
+                {notifications ? (
+                  <p className="text-xs text-zinc-400">Última ejecución programada {notifications.lastScheduledRun
+                    ? formatDateTime(notifications.lastScheduledRun) : "sin registrar"}.</p>
+                ) : null}
                 {focusedSubmission ? (
                   <button type="button" className="text-sm underline" onClick={() => setFocusedSubmission(null)}>Ver todas las solicitudes</button>
                 ) : null}
@@ -895,17 +899,20 @@ export default function EventSubmissionsAdmin() {
                                   <span className="font-semibold text-white">{MAIL_KINDS[job.kind]}</span>
                                   <span className="ml-2 text-zinc-300">{MAIL_STATES[job.state]}</span>
                                   {job.last_attempt_at ? (
-                                    <p className="text-xs text-zinc-400">Último intento {formatDateTime(job.last_attempt_at)} · {job.attempts} en total</p>
+                                    <p className="text-xs text-zinc-400">Último intento de envío {formatDateTime(job.last_attempt_at)} · {job.attempts} en total</p>
+                                  ) : null}
+                                  {job.last_public_check_at ? (
+                                    <p className="text-xs text-zinc-400">Última comprobación de ficha {formatDateTime(job.last_public_check_at)} · {job.public_checks} sin verificar</p>
                                   ) : null}
                                   {job.last_error ? (
                                     <p className="text-xs text-amber-200">{MAIL_ERRORS[job.last_error] || "Error registrado (" + job.last_error + ")"}</p>
                                   ) : null}
                                 </div>
-                                {job.can_retry && notifications.transportReady ? (
+                                {job.can_retry ? (
                                   <button type="button" className="rounded-md border border-orange-300/40 px-3 py-2 text-orange-200"
                                     disabled={retryingNotification !== null}
                                     onClick={() => void updateNotificationWorkflow(submission.id, { retryNotificationId: job.id })}>
-                                    Reintentar envío
+                                    {job.last_error === "public_page_pending" ? "Recomprobar ficha" : "Programar reintento"}
                                   </button>
                                 ) : null}
                               </li>

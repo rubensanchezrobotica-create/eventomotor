@@ -7,7 +7,7 @@ import {
 } from "@/lib/published-request-event";
 import type { EventRow, EventUpsert } from "@/lib/supabase";
 import { isSubmissionId } from "@/lib/submission-notifications/model";
-import { scheduleSubmissionMail, submissionMailEnabled } from "@/lib/submission-notifications/service.server";
+import { scheduleSubmissionMail, submissionIntakeEnabled } from "@/lib/submission-notifications/service.server";
 
 type DraftInput = PublicationDraft;
 
@@ -211,7 +211,7 @@ export async function POST(request: Request) {
     const eventPayload = draftToEventUpsert(draft);
     const sourceSubmissionId = textValue(draft.sourceSubmissionId);
 
-    if (sourceSubmissionId && submissionMailEnabled()) {
+    if (sourceSubmissionId && submissionIntakeEnabled()) {
       if (!isSubmissionId(sourceSubmissionId)) return jsonError("La solicitud de origen no es válida.", 400);
       const { data, error } = await supabase.rpc("submission_mail_reconcile", {
         p_submission_id: sourceSubmissionId, p_event_id: eventPayload.id, p_draft: eventPayload,

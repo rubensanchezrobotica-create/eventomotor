@@ -12,7 +12,11 @@ export async function GET(request: Request) {
   }
   try {
     const result = await processSubmissionMail({ limit: 3 });
-    return Response.json({ ok: result.ready, attempted: result.attempted }, { status: result.ready ? 200 : 503 });
+    const ok = result.state !== "unavailable";
+    return Response.json({ ok, ...result }, {
+      status: ok ? 200 : 503,
+      headers: { "Cache-Control": "private, no-store" },
+    });
   } catch {
     console.error("Event submission scheduled notifications could not complete.");
     return Response.json({ ok: false }, { status: 503 });

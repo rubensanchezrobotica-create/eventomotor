@@ -4,9 +4,11 @@ import { normalizeSubmissionTicketInput } from "@/lib/published-request-event";
 import type { EventSubmissionInsert } from "@/lib/supabase";
 import { isMailbox } from "@/lib/submission-notifications/model";
 import {
+  legacySubmissionMailEnabled,
   scheduleSubmissionMail,
+  submissionIntakeEnabled,
   submissionIntakeKeys,
-  submissionMailEnabled,
+  submissionRecipientLimit,
 } from "@/lib/submission-notifications/service.server";
 
 export const runtime = "nodejs";
@@ -54,7 +56,9 @@ function isValidEmail(value: string) {
 }
 
 function isValidDate(value: string) {
-  return !value || /^\d{4}-\d{2}-\d{2}$/.test(value);
+  if (!value) return true;
+  const date = new Date(value + "T00:00:00Z");
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
 function normalizeUrlInput(value: string) {
@@ -197,15 +201,17 @@ async function notifyEventSubmission(submission: EventSubmissionInsert) {
 export const maxDuration = 30;
 
 export async function POST(request: Request) {
-  const reliableMail = submissionMailEnabled();
-  if (reliableMail && (!request.headers.get("content-type")?.startsWith("application/json")
+  const persistentIntake = submissionIntakeEnabled();
+  if (persistentIntake && (!request.headers.get("content-type")?.startsWith("application/json")
     || request.headers.get("sec-fetch-site") === "cross-site")) {
     return jsonError("La solicitud no tiene un formato válido.", 400);
   }
   let body: unknown;
 
   try {
-    body = await request.json();
+    const raw = await request.text();
+    if (Buffer.byteLength(raw) > 24 * 1024) return jsonError("La solicitud es demasiado grande.", 413);
+    body = JSON.parse(raw);
   } catch {
     return jsonError("La solicitud no tiene un formato válido.", 400);
   }
@@ -242,7 +248,7 @@ export async function POST(request: Request) {
     return jsonError("Revisa los campos marcados antes de enviar el evento.", 400, fields);
   }
 
-  if (!reliableMail && !rateLimit(getClientKey(request, contactEmail))) {
+  if (!persistentIntake && !rateLimit(getClientKey(request, contactEmail))) {
     return jsonError("Has enviado varias solicitudes seguidas. Inténtalo de nuevo más tarde.", 429);
   }
 
@@ -283,7 +289,7 @@ export async function POST(request: Request) {
     });
   }
 
-  if (reliableMail) {
+  if (persistentIntake) {
     const secret = process.env.EVENT_SUBMISSION_INTAKE_SECRET;
     if (!secret || secret.length < 24) {
       return jsonError("El envío de eventos no está configurado todavía.", 503);
@@ -291,6 +297,7 @@ export async function POST(request: Request) {
     const clientAddress = request.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim() || "unknown";
     const { data, error } = await supabase.rpc("submission_mail_receive", {
       p_submission: submission,
+      p_recipient_limit: submissionRecipientLimit(),
       ...submissionIntakeKeys(submission, clientAddress, secret),
     });
     if (error || !data) {
@@ -312,7 +319,7 @@ export async function POST(request: Request) {
     return jsonError("No se ha podido guardar la solicitud. Inténtalo de nuevo en unos minutos.", 500);
   }
 
-  if (process.env.VERCEL_ENV === "production") {
+  if (legacySubmissionMailEnabled()) {
     try {
       await notifyEventSubmission(submission);
     } catch {
