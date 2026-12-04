@@ -6,6 +6,8 @@ import {
   type PublicationDraft,
 } from "@/lib/published-request-event";
 import type { EventRow, EventUpsert } from "@/lib/supabase";
+import { isSubmissionId } from "@/lib/submission-notifications/model";
+import { scheduleSubmissionMail, submissionMailEnabled } from "@/lib/submission-notifications/service.server";
 
 type DraftInput = PublicationDraft;
 
@@ -207,6 +209,23 @@ export async function POST(request: Request) {
     }
 
     const eventPayload = draftToEventUpsert(draft);
+    const sourceSubmissionId = textValue(draft.sourceSubmissionId);
+
+    if (sourceSubmissionId && submissionMailEnabled()) {
+      if (!isSubmissionId(sourceSubmissionId)) return jsonError("La solicitud de origen no es válida.", 400);
+      const { data, error } = await supabase.rpc("submission_mail_reconcile", {
+        p_submission_id: sourceSubmissionId, p_event_id: eventPayload.id, p_draft: eventPayload,
+      });
+      if (error || !data) {
+        return jsonError("No se ha podido publicar y conciliar la solicitud en una sola operación.", error?.code === "23505" ? 409 : 500);
+      }
+      scheduleSubmissionMail(sourceSubmissionId);
+      return Response.json({
+        ok: true, event: data, eventUrl: `/evento/${data.slug}`, warnings, possibleDuplicates,
+        submissionStatusUpdate: { ok: true, status: SUBMISSION_IMPORTED_STATUS },
+      }, { status: 201 });
+    }
+
     const { data: createdEvent, error: insertError } = await supabase
       .from("events")
       .insert(eventPayload)
@@ -217,7 +236,6 @@ export async function POST(request: Request) {
       return jsonError(insertError.message, 500);
     }
 
-    const sourceSubmissionId = textValue(draft.sourceSubmissionId);
     let submissionStatusUpdate:
       | { ok: true; status: typeof SUBMISSION_IMPORTED_STATUS }
       | { ok: false; status: typeof SUBMISSION_IMPORTED_STATUS; error: string }
