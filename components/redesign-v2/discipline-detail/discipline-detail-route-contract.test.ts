@@ -307,11 +307,11 @@ test("A6.3 no crea endpoints ni rutas globales de búsqueda", () => {
 });
 
 test("A6.3.3P2 configura Archivo estática 900 con normal e italic sin ejes variables", () => {
-  assert.match(fontConfig, /import\s*\{\s*Archivo\s*\}\s*from\s*["']next\/font\/google["']/);
-  assert.doesNotMatch(fontConfig, /Archivo_Narrow|Roboto_Condensed/);
-  assert.match(fontConfig, /weight:\s*["']900["']/);
-  assert.match(fontConfig, /style:\s*\[["']normal["'],\s*["']italic["']\]/);
-  assert.match(fontConfig, /subsets:\s*\[["']latin["']\]/);
+  assert.match(fontConfig, /from "next\/font\/local"/);
+  assert.match(fontConfig, /Archivo-900\.woff2", weight: "900", style: "normal"/);
+  assert.match(fontConfig, /Archivo-900-italic\.woff2", weight: "900", style: "italic"/);
+  assert.match(fontConfig, /preload: true/);
+  assert.match(fontConfig, /fallback: \["Archivo V2 Fallback"\]/);
   assert.match(fontConfig, /display:\s*["']swap["']/);
   assert.match(fontConfig, /variable:\s*["']--font-v2-display-pilot["']/);
   assert.doesNotMatch(fontConfig, /axes|wdth|font-variation-settings/);

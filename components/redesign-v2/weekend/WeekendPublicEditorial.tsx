@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Archivo } from "next/font/google";
+import localFont from "next/font/local";
 import TrackLink from "@/components/analytics/TrackLink";
 import { redesignV2DisplayPilot } from "@/components/redesign-v2/redesign-v2-fonts";
 import {
@@ -9,10 +9,15 @@ import {
 } from "@/components/preview/weekend/weekend-public-content";
 import styles from "./WeekendPageExperience.module.css";
 
-const faqFont = Archivo({
-  weight: ["700", "800"],
-  subsets: ["latin"],
+const faqFont = localFont({
+  src: [
+    { path: "../fonts/archivo/Archivo-700-800.woff2", weight: "700", style: "normal" },
+    { path: "../fonts/archivo/Archivo-700-800.woff2", weight: "800", style: "normal" },
+  ],
   display: "swap",
+  preload: true,
+  adjustFontFallback: false,
+  fallback: ["Archivo V2 Fallback"],
   variable: "--font-v2-weekend-faq",
 });
 
