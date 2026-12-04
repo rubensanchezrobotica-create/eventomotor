@@ -24,6 +24,7 @@ create table submission_mail.jobs (
   kind text not null check (kind in ('admin_received','organizer_received','organizer_published','admin_reminder')),
   event_id text references public.events(id) on delete cascade,
   event_slug text,
+  recipient_digest text,
   state text not null default 'queued' check (state in ('queued','processing','retry','accepted','delivered','delivery_failed','failed','attention','cancelled')),
   created_at timestamptz not null default now(),
   due_at timestamptz not null default now(),
@@ -43,9 +44,10 @@ create table submission_mail.jobs (
   delivery_at timestamptz,
   delivery_type text check (delivery_type in ('delivered','bounced','complained','failed','suppressed')),
   unique (submission_id, kind),
-  check ((kind = 'organizer_published') = (event_id is not null and event_slug is not null))
+  check ((kind = 'organizer_published') = (event_id is not null and event_slug is not null and recipient_digest is not null))
 );
-create index jobs_publication_event_idx on submission_mail.jobs (event_id) where kind = 'organizer_published';
+create unique index jobs_publication_recipient_idx on submission_mail.jobs (event_id,recipient_digest)
+  where kind='organizer_published';
 create index jobs_schedule_idx on submission_mail.jobs (due_at, created_at) where state in ('queued','retry','processing');
 
 create table submission_mail.publications (
@@ -166,21 +168,18 @@ begin
       schedule_text,organizer_name,organizer_url,source_type,tags,vehicle_type,featured,visible,import_method,data_quality,notes,updated_at
     from jsonb_populate_record(null::public.events, p_draft) returning * into event_row;
   else
-    -- Lock the event so two submissions for it share the same recipient's logical job.
+    -- Keep event identity and visibility stable during reconciliation.
     select * into strict event_row from public.events where id=p_event_id for no key update;
   end if;
   if event_row.visible is distinct from true or coalesce(event_row.slug,'') !~ '^[a-z0-9]+(-[a-z0-9]+)*$'
     or coalesce(event_row.event_status,'') in ('cancelled','postponed') then raise exception 'event not published'; end if;
   update public.event_submissions set status='imported' where id=p_submission_id;
-  select j.id into publication_job from submission_mail.jobs j
-    join public.event_submissions original on original.id=j.submission_id
-    where j.event_id=event_row.id and j.kind='organizer_published'
-      and lower(trim(original.contact_email))=lower(trim(submission.contact_email))
-    order by j.created_at,j.id limit 1;
-  if not found then
-    insert into submission_mail.jobs (submission_id,kind,event_id,event_slug)
-      values (p_submission_id,'organizer_published',event_row.id,event_row.slug) returning id into publication_job;
-  end if;
+  insert into submission_mail.jobs (submission_id,kind,event_id,event_slug,recipient_digest)
+    values (p_submission_id,'organizer_published',event_row.id,event_row.slug,
+      encode(sha256(convert_to(jsonb_build_array(event_row.id,lower(trim(submission.contact_email)))::text,'UTF8')),'hex'))
+    on conflict (event_id,recipient_digest) where kind='organizer_published'
+    do update set recipient_digest=excluded.recipient_digest
+    returning id into publication_job;
   insert into submission_mail.publications (submission_id,event_id,job_id)
     values (p_submission_id,event_row.id,publication_job);
   update submission_mail.jobs set state='queued',due_at=now(),last_error=null

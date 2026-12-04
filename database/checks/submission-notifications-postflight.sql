@@ -17,6 +17,11 @@ select count(*)=11 as expected_rpcs, bool_and(not p.prosecdef) as all_invoker,
     and has_function_privilege('service_role',p.oid,'EXECUTE')) as service_role_only
 from pg_proc p where p.pronamespace='public'::regnamespace and p.proname like 'submission\_mail\_%' escape '\';
 
+select exists (
+  select 1 from pg_index where indexrelid=to_regclass('submission_mail.jobs_publication_recipient_idx')
+    and indisunique and indisvalid
+) as publication_unique_by_event_recipient;
+
 select
   (select count(*) from submission_mail.intake) as intake_count,
   (select count(*) from submission_mail.jobs) as job_count,

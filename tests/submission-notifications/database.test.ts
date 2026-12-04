@@ -43,6 +43,7 @@ test("outbox durable y permisos en PostgreSQL aislado", async (t) => {
   const postflight = await db.exec(await readFile("database/checks/submission-notifications-postflight.sql", "utf8"));
   const postflightGates = postflight.find((entry) => entry.rows.some((row) => "expected_rpcs" in row))?.rows[0];
   assert.deepEqual(postflightGates, { expected_rpcs: true, all_invoker: true, service_role_only: true });
+  assert.ok(postflight.some((entry) => entry.rows.some((row) => row.publication_unique_by_event_recipient === true)));
   const emptyQueues = postflight.find((entry) => entry.rows.some((row) => "job_count" in row))?.rows[0];
   assert.deepEqual(emptyQueues, { intake_count: 0, job_count: 0, links_count: 0, attempt_count: 0, heartbeat_count: 0 });
   assert.deepEqual(await value("select jsonb_build_array((select to_jsonb(e) from public.events e),(select to_jsonb(s) from public.event_submissions s)) value"), rowsBefore);
@@ -152,7 +153,7 @@ test("outbox durable y permisos en PostgreSQL aislado", async (t) => {
   assert.equal(await value("select count(*)::int value from submission_mail.jobs where state='cancelled'"), 2);
   const dash = await value<{ jobs: object[] }>("select public.submission_mail_dashboard() value");
   assert.ok(dash.jobs.length >= 5);
-  assert.doesNotMatch(JSON.stringify(dash), /@example\.test|provider_id|wire_payload/);
+  assert.doesNotMatch(JSON.stringify(dash), /@example\.test|provider_id|wire_payload|recipient_digest/);
 
   await db.query("insert into public.events (id,slug,title,start_date) values ('ops-event','ops-event','Ops test','2027-01-10')");
   const ops = await receive("f", "ops@example.test", "b", "8");
