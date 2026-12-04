@@ -2,6 +2,14 @@ import nodemailer from "nodemailer";
 import { createSupabaseServerClient } from "@/lib/supabase";
 import { normalizeSubmissionTicketInput } from "@/lib/published-request-event";
 import type { EventSubmissionInsert } from "@/lib/supabase";
+import { isMailbox } from "@/lib/submission-notifications/model";
+import {
+  legacySubmissionMailEnabled,
+  scheduleSubmissionMail,
+  submissionIntakeEnabled,
+  submissionIntakeKeys,
+  submissionRecipientLimit,
+} from "@/lib/submission-notifications/service.server";
 
 export const runtime = "nodejs";
 
@@ -44,11 +52,13 @@ function nullable(value: string) {
 }
 
 function isValidEmail(value: string) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+  return isMailbox(value);
 }
 
 function isValidDate(value: string) {
-  return !value || /^\d{4}-\d{2}-\d{2}$/.test(value);
+  if (!value) return true;
+  const date = new Date(value + "T00:00:00Z");
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
 function normalizeUrlInput(value: string) {
@@ -188,11 +198,20 @@ async function notifyEventSubmission(submission: EventSubmissionInsert) {
   });
 }
 
+export const maxDuration = 30;
+
 export async function POST(request: Request) {
+  const persistentIntake = submissionIntakeEnabled();
+  if (persistentIntake && (!request.headers.get("content-type")?.startsWith("application/json")
+    || request.headers.get("sec-fetch-site") === "cross-site")) {
+    return jsonError("La solicitud no tiene un formato válido.", 400);
+  }
   let body: unknown;
 
   try {
-    body = await request.json();
+    const raw = await request.text();
+    if (Buffer.byteLength(raw) > 24 * 1024) return jsonError("La solicitud es demasiado grande.", 413);
+    body = JSON.parse(raw);
   } catch {
     return jsonError("La solicitud no tiene un formato válido.", 400);
   }
@@ -229,7 +248,7 @@ export async function POST(request: Request) {
     return jsonError("Revisa los campos marcados antes de enviar el evento.", 400, fields);
   }
 
-  if (!rateLimit(getClientKey(request, contactEmail))) {
+  if (!persistentIntake && !rateLimit(getClientKey(request, contactEmail))) {
     return jsonError("Has enviado varias solicitudes seguidas. Inténtalo de nuevo más tarde.", 429);
   }
 
@@ -270,17 +289,42 @@ export async function POST(request: Request) {
     });
   }
 
+  if (persistentIntake) {
+    const secret = process.env.EVENT_SUBMISSION_INTAKE_SECRET;
+    if (!secret || secret.length < 24) {
+      return jsonError("El envío de eventos no está configurado todavía.", 503);
+    }
+    const clientAddress = request.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+    const { data, error } = await supabase.rpc("submission_mail_receive", {
+      p_submission: submission,
+      p_recipient_limit: submissionRecipientLimit(),
+      ...submissionIntakeKeys(submission, clientAddress, secret),
+    });
+    if (error || !data) {
+      console.error("Event submission intake transaction failed.");
+      return jsonError("No se ha podido guardar la solicitud. Inténtalo de nuevo en unos minutos.", 500);
+    }
+    if (data.result === "limited") {
+      return jsonError("Has enviado varias solicitudes seguidas. Inténtalo de nuevo más tarde.", 429);
+    }
+    if (data.result === "created") scheduleSubmissionMail(data.id);
+    // Duplicate and new receipts use the same response and expose no submission ID.
+    return Response.json({ ok: true, message: "Evento enviado correctamente. Lo revisaremos antes de publicarlo." });
+  }
+
   const { error } = await supabase.from("event_submissions").insert(submission);
 
   if (error) {
-    console.error("Event submission insert failed", error);
+    console.error("Event submission insert failed.");
     return jsonError("No se ha podido guardar la solicitud. Inténtalo de nuevo en unos minutos.", 500);
   }
 
-  try {
-    await notifyEventSubmission(submission);
-  } catch (notificationError) {
-    console.error("Event submission email notification failed", notificationError);
+  if (legacySubmissionMailEnabled()) {
+    try {
+      await notifyEventSubmission(submission);
+    } catch {
+      console.error("Event submission legacy email notification failed.");
+    }
   }
 
   return Response.json({

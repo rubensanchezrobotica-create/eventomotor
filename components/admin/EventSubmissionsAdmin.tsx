@@ -18,6 +18,7 @@ import {
   type EditableEventDraft,
 } from "@/lib/admin-event-draft";
 import { VEHICLE_TYPE_LABELS, VEHICLE_TYPE_OPTIONS } from "@/lib/event-classification";
+import type { NotificationDashboard, NotificationKind, NotificationState } from "@/lib/submission-notifications/model";
 
 type AdminSubmission = {
   id: string;
@@ -42,7 +43,7 @@ type AdminSubmission = {
 };
 
 type SubmissionsResponse =
-  | { ok: true; submissions: AdminSubmission[] }
+  | { ok: true; submissions: AdminSubmission[]; loadedAt: number; notifications?: NotificationDashboard | null; notificationsUnavailable?: boolean }
   | { ok: false; error: string };
 
 type StatusUpdateResponse =
@@ -105,6 +106,29 @@ type PublishEventResponse =
     };
 
 const STATUS_OPTIONS = ["pending", "reviewed", "imported", "rejected", "spam"] as const;
+
+const MAIL_KINDS: Record<NotificationKind, string> = {
+  admin_received: "Aviso al equipo", organizer_received: "Acuse al organizador",
+  organizer_published: "Confirmación de publicación", admin_reminder: "Recordatorio al equipo",
+};
+
+const MAIL_STATES: Record<NotificationState, string> = {
+  queued: "En cola", processing: "Procesando", retry: "Reintento programado", accepted: "Aceptado por el proveedor",
+  delivered: "Entregado", delivery_failed: "Entrega fallida", failed: "Envío fallido",
+  attention: "Requiere revisión", cancelled: "Cancelado",
+};
+
+const MAIL_ERRORS: Record<string, string> = {
+  provider_timeout: "Tiempo de espera agotado",
+  provider_unreachable: "Proveedor inaccesible",
+  provider_rate_limit: "Límite del proveedor",
+  public_page_pending: "La ficha pública todavía no se ha verificado",
+  bounced: "Correo rebotado",
+  complained: "Reclamación del destinatario",
+  suppressed: "Correo suprimido por el proveedor",
+  attempt_limit: "Límite de intentos o tiempo agotado",
+  lease_expired: "El intento anterior se interrumpió",
+};
 
 const STATUS_LABELS: Record<string, string> = {
   pending: "Pendiente",
@@ -304,6 +328,12 @@ export default function EventSubmissionsAdmin() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [statusFilter, setStatusFilter] = useState("todos");
+  const [focusedSubmission, setFocusedSubmission] = useState<string | null>(null);
+  const [notifications, setNotifications] = useState<NotificationDashboard | null>(null);
+  const [notificationsUnavailable, setNotificationsUnavailable] = useState(false);
+  const [loadedAt, setLoadedAt] = useState(0);
+  const [retryingNotification, setRetryingNotification] = useState<string | null>(null);
+  const [linkedEventIds, setLinkedEventIds] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [copyMessage, setCopyMessage] = useState("");
   const [updatingId, setUpdatingId] = useState<string | null>(null);
@@ -319,9 +349,10 @@ export default function EventSubmissionsAdmin() {
   const [publishWarnings, setPublishWarnings] = useState<Record<string, string>>({});
 
   const filteredSubmissions = useMemo(() => {
-    if (statusFilter === "todos") return submissions;
-    return submissions.filter((submission) => submission.status === statusFilter);
-  }, [statusFilter, submissions]);
+    return submissions.filter((submission) =>
+      (!focusedSubmission || submission.id === focusedSubmission)
+      && (statusFilter === "todos" || submission.status === statusFilter));
+  }, [focusedSubmission, statusFilter, submissions]);
 
   const counts = useMemo(() => {
     return submissions.reduce<Record<string, number>>((result, submission) => {
@@ -345,6 +376,13 @@ export default function EventSubmissionsAdmin() {
       }
 
       setSubmissions(payload.submissions);
+      setLoadedAt(payload.loadedAt);
+      setNotifications(payload.notifications ?? null);
+      setNotificationsUnavailable(payload.notificationsUnavailable === true);
+      const linked = new URLSearchParams(window.location.search).get("submission");
+      if (!isAuthenticated && linked && payload.submissions.some((submission) => submission.id === linked)) {
+        setFocusedSubmission(linked);
+      }
       setIsAuthenticated(true);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : String(loadError));
@@ -378,6 +416,26 @@ export default function EventSubmissionsAdmin() {
       setError(statusError instanceof Error ? statusError.message : String(statusError));
     } finally {
       setUpdatingId(null);
+    }
+  }
+
+  async function updateNotificationWorkflow(submissionId: string, action: { retryNotificationId: string } | { eventId: string; status: "imported" }) {
+    setRetryingNotification("retryNotificationId" in action ? action.retryNotificationId : submissionId);
+    setError("");
+    try {
+      const response = await fetch("/api/admin/submissions", {
+        method: "PATCH",
+        headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+        body: JSON.stringify({ id: submissionId, ...action }),
+      });
+      const result = await response.json() as { ok?: boolean; error?: string };
+      if (!response.ok || !result.ok) throw new Error(result.error || "No se pudo completar la operación.");
+      await loadSubmissions();
+      setCopyMessage("retryNotificationId" in action ? "Reintento en cola." : "Ficha conciliada. Confirmación en cola.");
+    } catch (issue) {
+      setError(issue instanceof Error ? issue.message : "No se pudo completar la operación.");
+    } finally {
+      setRetryingNotification(null);
     }
   }
 
@@ -669,8 +727,17 @@ export default function EventSubmissionsAdmin() {
               <div>
                 <h2 className="text-sm font-semibold text-white">Solicitudes recibidas</h2>
                 <p className="text-xs text-zinc-500">
-                  Mostrando {filteredSubmissions.length} de {submissions.length}. Puedes revisar, copiar datos y cambiar estado.
+                  Mostrando {filteredSubmissions.length} de {submissions.length}. Pendientes: {counts.pending || 0}.
+                  {notifications ? ` Más de 24 horas laborables: ${notifications.overdue.length}.` : ""}
                 </p>
+                {notifications ? (
+                  <p className="text-xs text-zinc-400">Última ejecución programada {notifications.lastScheduledRun
+                    ? formatDateTime(notifications.lastScheduledRun) : "sin registrar"}.</p>
+                ) : null}
+                {focusedSubmission ? (
+                  <button type="button" className="text-sm underline" onClick={() => setFocusedSubmission(null)}>Ver todas las solicitudes</button>
+                ) : null}
+
               </div>
               <select
                 className="min-h-9 rounded-md border border-white/[0.08] bg-black/30 px-3 text-sm text-white outline-none focus:border-red-400/80"
@@ -686,6 +753,11 @@ export default function EventSubmissionsAdmin() {
               </select>
             </div>
 
+            {notificationsUnavailable || (notifications && !notifications.transportReady) ? (
+              <p role="status" className="mb-3 rounded-md bg-amber-900/35 p-3 text-sm text-amber-100">
+                {notificationsUnavailable ? "El seguimiento de notificaciones no está disponible." : "El transporte de correo está inactivo. Los avisos permanecen en cola."}
+              </p>
+            ) : null}
             {copyMessage ? <p className="mb-3 rounded-md border border-emerald-300/15 bg-emerald-300/10 px-3 py-2 text-sm text-emerald-100">{copyMessage}</p> : null}
 
             <div className="overflow-x-auto">
@@ -734,7 +806,7 @@ export default function EventSubmissionsAdmin() {
                           onChange={(event) => updateStatus(submission, event.target.value)}
                           value={STATUS_OPTIONS.includes(submission.status as (typeof STATUS_OPTIONS)[number]) ? submission.status : "pending"}
                         >
-                          {STATUS_OPTIONS.map((status) => (
+                          {STATUS_OPTIONS.filter((status) => !notifications || status !== "imported" || submission.status === "imported").map((status) => (
                             <option key={status} value={status}>
                               {statusLabel(status)}
                             </option>
@@ -812,6 +884,57 @@ export default function EventSubmissionsAdmin() {
                     <DetailRow label="Vehículo">{valueOrDash(submission.vehicle_type)}</DetailRow>
                     <DetailRow label="Organizador">{valueOrDash(submission.organizer_name)}</DetailRow>
                     <DetailRow label="Estado">{statusLabel(submission.status)}</DetailRow>
+                    {notifications ? (
+                      <div className="rounded-md border border-white/10 p-3 md:col-span-2 xl:col-span-4">
+                        <h3 className="text-sm font-bold text-white">Notificaciones</h3>
+                        <p className="mt-1 text-xs text-zinc-300">
+                          Recibida el {formatDateTime(submission.created_at)} · hace {Math.max(0, Math.floor((loadedAt - Date.parse(submission.created_at)) / 3_600_000))} h
+                        </p>
+                        {notifications.overdue.includes(submission.id) ? <p className="text-xs text-amber-200">Pendiente desde hace más de 24 horas laborables.</p> : null}
+                        {notifications.jobs.some((job) => job.submission_id === submission.id) ? (
+                          <ul className="mt-2 space-y-2">
+                            {notifications.jobs.filter((job) => job.submission_id === submission.id).map((job) => (
+                              <li key={job.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                                <div>
+                                  <span className="font-semibold text-white">{MAIL_KINDS[job.kind]}</span>
+                                  <span className="ml-2 text-zinc-300">{MAIL_STATES[job.state]}</span>
+                                  {job.last_attempt_at ? (
+                                    <p className="text-xs text-zinc-400">Último intento de envío {formatDateTime(job.last_attempt_at)} · {job.attempts} en total</p>
+                                  ) : null}
+                                  {job.last_public_check_at ? (
+                                    <p className="text-xs text-zinc-400">Última comprobación de ficha {formatDateTime(job.last_public_check_at)} · {job.public_checks} sin verificar</p>
+                                  ) : null}
+                                  {job.last_error ? (
+                                    <p className="text-xs text-amber-200">{MAIL_ERRORS[job.last_error] || "Error registrado (" + job.last_error + ")"}</p>
+                                  ) : null}
+                                </div>
+                                {job.can_retry ? (
+                                  <button type="button" className="rounded-md border border-orange-300/40 px-3 py-2 text-orange-200"
+                                    disabled={retryingNotification !== null}
+                                    onClick={() => void updateNotificationWorkflow(submission.id, { retryNotificationId: job.id })}>
+                                    {job.last_error === "public_page_pending" ? "Recomprobar ficha" : "Programar reintento"}
+                                  </button>
+                                ) : null}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : <p className="mt-2 text-xs text-zinc-400">Sin envíos registrados.</p>}
+                        {["pending", "reviewed"].includes(submission.status) ? (
+                          <div className="mt-3 flex flex-wrap items-end gap-2">
+                            <label className="grid gap-1 text-xs text-zinc-300">ID de ficha pública
+                              <input className="rounded-md border border-white/10 bg-black/30 px-2 py-2 text-white"
+                                value={linkedEventIds[submission.id] ?? ""}
+                                onChange={(event) => setLinkedEventIds((current) => ({ ...current, [submission.id]: event.target.value }))} />
+                            </label>
+                            <button type="button" className="rounded-md border border-orange-300/40 px-3 py-2 text-xs text-orange-200"
+                              disabled={!linkedEventIds[submission.id]?.trim() || retryingNotification !== null}
+                              onClick={() => void updateNotificationWorkflow(submission.id, { eventId: linkedEventIds[submission.id].trim(), status: "imported" })}>
+                              Conciliar ficha publicada
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
                     <DetailRow label="Fuente oficial">
                       <ExternalLink href={submission.source_url}>{submission.source_url}</ExternalLink>
                     </DetailRow>

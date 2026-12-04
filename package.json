@@ -56,6 +56,7 @@
     "test:newsletter-edition02": "node --import tsx --test tests/newsletter/newsletter-edition-02.test.ts && node --conditions=react-server --import tsx --test tests/newsletter/newsletter-edition-02.test.ts",
     "newsletter:edition02:test": "node --conditions=react-server --import tsx scripts/send-newsletter-edition-02-test.ts",
     "newsletter:edition02:campaign": "node --conditions=react-server --import tsx scripts/send-newsletter-edition-02.ts",
+    "test:submission-notifications": "node --conditions=react-server --import tsx --test tests/submission-notifications/database.test.ts tests/submission-notifications/application.server-check.ts",
     "typecheck": "tsc --noEmit",
     "backfill:vehicle-type": "tsx scripts/backfill-event-vehicle-type.ts",
     "replace:events-seed": "tsx scripts/replace-events-seed.ts",
@@ -64,6 +65,7 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.105.1",
+    "htmlparser2": "8.0.2",
     "next": "16.2.4",
     "nodemailer": "^8.0.10",
     "react": "19.2.4",
@@ -74,6 +76,7 @@
     "svix": "^1.99.1"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.3.15",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/nodemailer": "^8.0.0",

@@ -1,0 +1,36 @@
+name: Submission notifications
+on:
+  pull_request:
+    paths:
+      - "app/api/event-submissions/**"
+      - "app/api/admin/submissions/**"
+      - "app/api/admin/publish-event-draft/**"
+      - "app/api/internal/submission-notifications/**"
+      - "app/api/webhooks/submission-notifications/**"
+      - "components/admin/EventSubmissionsAdmin.tsx"
+      - "lib/submission-notifications/**"
+      - "database/migrations/20261204110000_event_submission_notifications.sql"
+      - "database/checks/submission-notifications-*.sql"
+      - "tests/submission-notifications/**"
+      - ".github/workflows/submission-notifications.yml"
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      EVENT_SUBMISSION_INTAKE_ENABLED: "false"
+      EVENT_SUBMISSION_MAIL_TRANSPORT: disabled
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:submission-notifications
+      - run: npm run typecheck
+      - run: npm run lint -- app/api/event-submissions app/api/admin/submissions app/api/admin/publish-event-draft app/api/internal/submission-notifications app/api/webhooks/submission-notifications components/admin/EventSubmissionsAdmin.tsx lib/submission-notifications tests/submission-notifications

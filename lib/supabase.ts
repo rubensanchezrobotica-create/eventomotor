@@ -442,6 +442,41 @@ export type Database = {
     };
     Views: Record<string, never>;
     Functions: {
+      submission_mail_receive: {
+        Args: {
+          p_submission: EventSubmissionInsert; p_fingerprint: string; p_event_key: string; p_client_key: string;
+          p_recipient_key: string; p_recipient_limit: number;
+        };
+        Returns: { result: "created"; id: string } | { result: "duplicate" | "limited" };
+      };
+      submission_mail_reconcile: {
+        Args: { p_submission_id: string; p_event_id: string; p_draft?: EventUpsert };
+        Returns: EventRow;
+      };
+      submission_mail_claim: {
+        Args: { p_submission_id?: string; p_canary_contact?: string; p_reminders?: boolean };
+        Returns: import("@/lib/submission-notifications/model").NotificationJob | null;
+      };
+      submission_mail_prepare: {
+        Args: {
+          p_id: string; p_lease: string; p_payload: import("@/lib/submission-notifications/templates").MailPayload;
+          p_canary_contact?: string;
+        };
+        Returns: import("@/lib/submission-notifications/templates").MailPayload | null;
+      };
+      submission_mail_defer: { Args: { p_id: string; p_lease: string; p_reason: string }; Returns: boolean };
+      submission_mail_finish: {
+        Args: { p_id: string; p_lease: string; p_result: string; p_error: string | null; p_provider_id: string | null; p_delay_seconds: number };
+        Returns: boolean;
+      };
+      submission_mail_retry: { Args: { p_id: string; p_submission_id: string }; Returns: boolean };
+      submission_mail_delivery: { Args: { p_provider_id: string; p_type: string; p_occurred_at: string }; Returns: boolean };
+      submission_mail_remind: { Args: Record<string, never>; Returns: undefined };
+      submission_mail_maintain: { Args: Record<string, never>; Returns: undefined };
+      submission_mail_dashboard: {
+        Args: Record<string, never>;
+        Returns: Omit<import("@/lib/submission-notifications/model").NotificationDashboard, "transportReady">;
+      };
       replace_story_credits: {
         Args: { p_story_id: string; p_expected_updated_at: string; p_credits: Array<{ person_id: string; role: StoryCreditRole; sort_order: number }> };
         Returns: StoryRow[];
