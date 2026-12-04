@@ -1,0 +1,8 @@
+@font-face {
+  font-family: "Archivo V2 Fallback";
+  src: local(Arial);
+  ascent-override: 88.96%;
+  descent-override: 21.28%;
+  line-gap-override: 0%;
+  size-adjust: 98.7%;
+}

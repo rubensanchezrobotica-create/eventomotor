@@ -224,7 +224,7 @@ test("Home e interiores comparten la misma navegación móvil accesible", () => 
 });
 
 test("A10D-R4 comparte Archivo 900 italic en los H1 de Home y Calendar sin cambiar otros héroes", () => {
-  assert.match(displayFont, /Archivo\(\{[\s\S]*?weight: "900"[\s\S]*?style: \["normal", "italic"\]/);
+  assert.match(displayFont, /Archivo-900-italic\.woff2", weight: "900", style: "italic"/);
   assert.match(home, /redesignV2DisplayPilot\.variable/);
   assert.match(calendarPage, /heroTitleFontClassName=\{redesignV2DisplayPilot\.variable\}/);
   assert.match(interiorShell, /data-v2-display-h1=\{heroTitleFontClassName \? "archivo" : undefined\}/);

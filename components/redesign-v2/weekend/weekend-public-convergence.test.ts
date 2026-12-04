@@ -163,7 +163,10 @@ test("A10E-R2 limita la nueva jerarquía editorial al bloque público y conserva
   const styles = readFileSync(new URL("./WeekendPageExperience.module.css", import.meta.url), "utf8");
   assert.match(editorial, /redesignV2DisplayPilot\.variable/);
   assert.match(editorial, /faqFont\.variable/);
-  assert.match(editorial, /weight: \["700", "800"\]/);
+  assert.match(editorial, /from "next\/font\/local"/);
+  assert.match(editorial, /Archivo-700-800\.woff2", weight: "700", style: "normal"/);
+  assert.match(editorial, /Archivo-700-800\.woff2", weight: "800", style: "normal"/);
+  assert.match(editorial, /variable: "--font-v2-weekend-faq"/);
   assert.match(editorial, /WEEKEND_GUIDE_PARAGRAPHS\.map/);
   assert.match(editorial, /WEEKEND_SEO_LINKS\.map/);
   assert.match(editorial, /WEEKEND_FAQS\.map\(\(faq\) => \(\s*<details key=\{faq\.question\}>\s*<summary>\{faq\.question\}<\/summary>\s*<p>\{faq\.answer\}<\/p>/);
@@ -182,7 +185,7 @@ test("A10E-R3 comparte Archivo 900 italic con Calendar en ambos héroes Weekend"
   for (const route of [publicRoute, previewRoute, calendarRoute]) {
     assert.match(route, /heroTitleFontClassName=\{redesignV2DisplayPilot\.variable\}/);
   }
-  assert.match(font, /Archivo\(\{[\s\S]*?weight: "900"[\s\S]*?style: \["normal", "italic"\]/);
+  assert.match(font, /Archivo-900-italic\.woff2", weight: "900", style: "italic"/);
   assert.match(publicRoute, /title="Este fin de semana"/);
   assert.match(previewRoute, /title="Este fin de semana"/);
 });
