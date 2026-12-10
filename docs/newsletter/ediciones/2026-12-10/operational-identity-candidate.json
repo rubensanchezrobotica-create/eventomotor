@@ -1,0 +1,25 @@
+{
+  "edition": 19,
+  "identity": {
+    "editionKey": "agenda_motor_2026_12_10",
+    "subject": "Retromóvil, Winter MotorLand y un fin de semana de competición",
+    "htmlSha256": "57ff0eb4e7f494548d81a4686978b331058495b34417b45a733bd7191cd0f312",
+    "textSha256": "867ecd412129e3e5505b69abd618be4463813c8eaf2812301e824baac4539b7c",
+    "contentManifestDigest": "6dabd62cd43053efe1dc34e61955a5949e9a97763dee816cd1fcbbe33efb785f"
+  },
+  "capacityPolicy": {
+    "version": "newsletter-v3",
+    "maxRecipients": 2000
+  },
+  "renders": {
+    "national": {
+      "html": "57ff0eb4e7f494548d81a4686978b331058495b34417b45a733bd7191cd0f312",
+      "text": "867ecd412129e3e5505b69abd618be4463813c8eaf2812301e824baac4539b7c"
+    },
+    "madrid": {
+      "html": "8a5e6fec4b912656b01bf6c7ce5793f9d6e34e83cab365a570bf46648c9a23c6",
+      "text": "ac670f5b1936b63eeaffef712764e871836181134509f28260e192ec4079cf6b"
+    }
+  },
+  "status": "NOT_APPROVED_FOR_PRODUCTION"
+}
