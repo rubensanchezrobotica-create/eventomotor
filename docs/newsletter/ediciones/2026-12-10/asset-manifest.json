@@ -1,0 +1,58 @@
+[
+  {
+    "file": "01-retromovil-madrid-hero.webp",
+    "width": 1200,
+    "height": 675,
+    "bytes": 146470,
+    "sha256": "b9abf433f3367c21d67a9f3117f1672dbfae588440df084d2770db8a6811dac0"
+  },
+  {
+    "file": "02-winter-motorland.webp",
+    "width": 800,
+    "height": 500,
+    "bytes": 79136,
+    "sha256": "0062af7c14535b3c58ef4335113b14ee71ff894875ae6dfcfa74ec502d8610cb"
+  },
+  {
+    "file": "03-trofeo-aniversario-jerez.webp",
+    "width": 800,
+    "height": 500,
+    "bytes": 96646,
+    "sha256": "e08dca3e9248b25468f597f0376511a89fd89d236b2a4359db0776e5d6c9c3a6"
+  },
+  {
+    "file": "04-subida-al-garbi.webp",
+    "width": 800,
+    "height": 500,
+    "bytes": 165694,
+    "sha256": "42c0cadd60dcf7bcf381532f59464ad20f26eb2c4f237b9be37a3c3ffbbb5070"
+  },
+  {
+    "file": "05-rallysprint-racc.webp",
+    "width": 800,
+    "height": 500,
+    "bytes": 123536,
+    "sha256": "92d3ef62cd77db3e63392e82596ef2adcbbfd19f065820f0b1c49353e09312e6"
+  },
+  {
+    "file": "06-cross-country-villanueva.webp",
+    "width": 800,
+    "height": 500,
+    "bytes": 137938,
+    "sha256": "537228f420f70a78bc6b695af7a3a04a9545827e9c1fb2616ce0a340198c1bc4"
+  },
+  {
+    "file": "eventomotor-header.png",
+    "width": 1240,
+    "height": 200,
+    "bytes": 37518,
+    "sha256": "d089fe05bcf274cd6def9b0c02154d31b72957f2a44009c8795c4a5cb96a3fd2"
+  },
+  {
+    "file": "eventomotor-logo.png",
+    "width": 520,
+    "height": 56,
+    "bytes": 26745,
+    "sha256": "d68c8763f1651d942736399bd19d81390b54a7df9e3460a4841c48b752d8ccbc"
+  }
+]
