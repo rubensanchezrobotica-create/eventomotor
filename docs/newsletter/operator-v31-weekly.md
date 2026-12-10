@@ -1,14 +1,14 @@
 # La Agenda Motor · hoja semanal V3.1
 
-Plantilla para futuras ediciones, no una orden de envío. **Borrador técnico: el runner combinado aún no se conecta a producción.** No usar para Ed19 ni para una edición anterior. El límite sigue siendo `newsletter-v3`, 2.000.
+Plantilla para futuras ediciones, no una orden de envío. `dispatch` solo se habilita con el contrato explícito V3.1 y su infraestructura autorizada. No usar para Ed19 ni para una edición anterior. El límite sigue siendo `newsletter-v3`, 2.000.
 
 | Intervención humana | Qué hace Codex a continuación |
 |---|---|
 | **1. Editorial.** «Apruebo nacional/Madrid, imágenes, digest `<sha256>` y el squash de #`<PR>` en `<head SHA>`. Autorizo publicar, activar ese sello, instalar solo las RPC de esta edición y una prueba Gmail Madrid». | Una sola Draft PR con código, ocho assets públicos, cuatro capturas, manifiesto, HTML/TXT y SQL candidata. Tras verificar checks exactos, fusionar por SHA; esperar Vercel producción; GET 200, MIME, bytes, SHA y enlaces; comprobar los cuatro renders; activar exclusivamente el sello autorizado. Instalar/verificar solo el SQL generado para esa edición. Ejecutar `test` una vez con `TEST:<campaña>:<digest>`; mostrar el recibo. Ningún fallo permite continuar. |
 | **2. Gmail.** «He revisado la prueba `<ID Resend>` y apruebo ese correo». | Registrar `approve-gmail` con `GMAIL:<campaña>:<digest>:<ID Resend>`. El operador verifica el recibo real registrado y su vínculo con el sello, no repite TEST y devuelve campaña, asunto, total y variantes, exclusiones, duplicados, inválidos y cuota. |
-| **3. Envío.** «Autorizo `<confirmación DISPATCH emitida por el operador>`». | **Diseño pendiente de conexión:** un bloqueo desde el preflight hasta la reconciliación; PREPARE único, comparar el snapshot congelado con la huella y el alcance aprobados, y SEND único. Ni el usuario introduce el ID de campaña ni la recuperación reinicia automáticamente. |
+| **3. Envío.** «Autorizo `<confirmación DISPATCH emitida por el operador>`». | `dispatch` toma un solo bloqueo, valida publicación, audiencia y capacidad, ejecuta PREPARE una vez y audita el ID y la huella del snapshot. Solo si coincide exactamente ejecuta SEND una vez y reconcilia. No pide una aprobación intermedia ni reinicia automáticamente. |
 
-El formato diseñado es `DISPATCH:<campaña>:<digest>:<total>:<nacional>:<madrid>:newsletter-v3:<huella-audiencia>`. Una variación de destinatarios, aunque los conteos no cambien, obliga a renovar la autorización. Ante timeout o resultado incierto, solo `audit` y `report`; no quitar locks ni repetir. `status`, `preview`, `prepare`, `audit` y `send` independientes se conservan; estos últimos mantienen sus autorizaciones separadas.
+El formato es `DISPATCH:<campaña>:<digest>:<total>:<nacional>:<madrid>:newsletter-v3:<huella-audiencia>`. El operador toma la aprobación exacta con `operator.ps1 -Action dispatch -Edition <N> -Date <AAAA-MM-DD> -Approval '<autorización>'`. Una variación de destinatarios, aunque los conteos no cambien, bloquea antes de PREPARE y requiere autorizar la nueva huella. Ante timeout o resultado incierto, solo `audit` y `report`; no quitar el bloqueo ni repetir. Si cambia el snapshot congelado o caduca la evidencia después de PREPARE, no se envía ni se reanuda. `prepare` y `send` por separado conservan sus autorizaciones independientes.
 
 ### Una sola configuración, fuera de la operativa semanal
 

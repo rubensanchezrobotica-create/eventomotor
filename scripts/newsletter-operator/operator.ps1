@@ -1,5 +1,5 @@
 param(
-  [ValidateSet('setup','credential-status','configure-quota','status','preview','test','approve-gmail','prepare','audit','send','report')]
+  [ValidateSet('setup','credential-status','configure-quota','status','preview','test','approve-gmail','prepare','audit','send','dispatch','report')]
   [string]$Action = 'credential-status',
   [int]$Edition,
   [string]$Date,
@@ -90,7 +90,7 @@ try {
     throw 'credential_store_unreadable'
   }
   $v3 = $Edition -ge 19
-  $requiredNames = if ($Action -eq 'test' -or $Action -eq 'send' -or $Action -eq 'credential-status' -or ($v3 -and $Action -eq 'prepare')) { $names }
+  $requiredNames = if ($Action -in @('test','send','dispatch','credential-status') -or ($v3 -and $Action -eq 'prepare')) { $names }
     else { @('NEXT_PUBLIC_SUPABASE_URL','SUPABASE_SERVICE_ROLE_KEY') }
   foreach ($name in $requiredNames) {
     if (-not ($stored.PSObject.Properties.Name -contains $name)) { throw 'credential_store_incomplete' }
@@ -119,7 +119,8 @@ try {
   }
   if (-not $Edition -or -not $Date) { throw 'edition_and_date_required' }
   [Environment]::SetEnvironmentVariable('NEWSLETTER_V31_POLICY', $null, 'Process')
-  if ($Edition -ge 20 -and $Action -in @('preview','test','approve-gmail','prepare','send') -and (Test-Path -LiteralPath $policyFile)) {
+  [Environment]::SetEnvironmentVariable('NEWSLETTER_V31_DISPATCH_LOCK', $null, 'Process')
+  if ($Edition -ge 20 -and $Action -in @('preview','test','approve-gmail','prepare','send','dispatch') -and (Test-Path -LiteralPath $policyFile)) {
     try {
       $policy = (Get-Plain (Get-Content -LiteralPath $policyFile -Raw)) | ConvertFrom-Json
       if ($policy.vaultBinding -cne (Get-VaultBinding $stored)) { throw 'quota_policy_credential_binding_changed' }
@@ -127,14 +128,24 @@ try {
       [Environment]::SetEnvironmentVariable('NEWSLETTER_V31_POLICY', ($policy | ConvertTo-Json -Compress), 'Process')
     } catch { throw 'quota_policy_unavailable_for_this_windows_user' }
   }
-  if ($Action -in @('test','approve-gmail','prepare','send')) {
+  if ($Action -in @('test','approve-gmail','prepare','send','dispatch')) {
     if ($Date -notmatch '^20\d{2}-\d{2}-\d{2}$') { throw 'edition_date_invalid' }
     $lockName = 'agenda_motor_' + $Date.Replace('-', '_') + '.lock'
     $lockPath = Join-Path (Split-Path -Parent $vault) $lockName
     try {
-      $lockStream = [IO.File]::Open($lockPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+      $share = if ($Action -eq 'dispatch') { [IO.FileShare]::Read } else { [IO.FileShare]::None }
+      $lockStream = [IO.File]::Open($lockPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite, $share)
     } catch {
       throw 'newsletter_operation_lock_exists_stop_and_audit'
+    }
+    if ($Action -eq 'dispatch') {
+      # The same exclusive creation and handle span both phases. The
+      # child checks the witness; no second mutation lock is opened.
+      $witness = [Guid]::NewGuid().ToString('N')
+      $bytes = [Text.Encoding]::ASCII.GetBytes($witness)
+      $lockStream.Write($bytes, 0, $bytes.Length)
+      $lockStream.Flush()
+      [Environment]::SetEnvironmentVariable('NEWSLETTER_V31_DISPATCH_LOCK', $witness, 'Process')
     }
   }
   $cli = Join-Path $PSScriptRoot 'cli.mjs'
@@ -159,5 +170,6 @@ try {
   } finally {
     foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
     [Environment]::SetEnvironmentVariable('NEWSLETTER_V31_POLICY', $null, 'Process')
+    [Environment]::SetEnvironmentVariable('NEWSLETTER_V31_DISPATCH_LOCK', $null, 'Process')
   }
 }

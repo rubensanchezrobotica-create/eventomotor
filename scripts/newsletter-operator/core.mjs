@@ -1,5 +1,5 @@
 import { assertRpcCapacity, capacityDiagnostic, LEGACY_CAPACITY, resolveCapacityPolicy, validV3Date } from "../../lib/newsletter/capacity-policy.mjs";
-import { approvedGmailMessage, digestPattern, isV31, receiptPattern } from "./v31-contract.mjs";
+import { approvedGmailMessage, digestPattern, dispatchAuthorization, dispatchPreflightStop, dispatchScope, isDispatchPreflightStop, isV31, receiptPattern, sameAudience } from "./v31-contract.mjs";
 import { budgetBufferFor } from "./v31-quota.mjs";
 
 export class GateError extends Error {
@@ -113,8 +113,6 @@ async function verifyPublication(adapter, meta, parallel) {
 }
 
 export async function operate(action, adapter, { edition, date, approval } = {}) {
-  // The combined runner is deliberately not connected in this draft.
-  if (action === "dispatch") fail("dispatch_runner_not_available");
   const meta = validateMeta(await adapter.meta(), edition, date);
   const policy = policyOf(meta);
   const v3 = policy !== LEGACY_CAPACITY;
@@ -142,8 +140,9 @@ export async function operate(action, adapter, { edition, date, approval } = {})
       let messageId;
       try { messageId = approvedGmailMessage(meta, approval); }
       catch { fail("gmail_review_authorization_missing"); }
-      await adapter.approveGmail(meta, messageId);
-      result.gmail = { approved: true, messageId };
+      const proof = await adapter.approveGmail(meta, messageId);
+      if (proof?.approved !== true || proof.messageId !== messageId) fail("gmail_review_not_persisted");
+      result.gmail = proof;
     }
     result.readyToPrepare = (() => { try { requireFreshPreview(result.preview); return true; } catch { return false; } })();
     if (v3) {
@@ -152,11 +151,13 @@ export async function operate(action, adapter, { edition, date, approval } = {})
         : await quotaDiagnostic(adapter, meta, result.preview.eligibleCount);
       result.readyToPrepare &&= !result.capacity.excess && result.quota.status === "ready";
     }
-    if (v31 && result.readyToPrepare) {
-      const proof = await adapter.gmailProof(meta);
-      result.gmailApproved = proof?.approved === true && receiptPattern.test(proof.messageId ?? "");
+    if (v31) {
       result.subject = meta.subject;
-      result.readyToDispatch = false;
+      const proof = result.gmail ?? (result.readyToPrepare ? await adapter.gmailProof(meta) : null);
+      result.gmailApproved = proof?.approved === true && receiptPattern.test(proof.messageId ?? "");
+      result.readyToDispatch = result.readyToPrepare && result.gmailApproved &&
+        digestPattern.test(result.preview.audienceDigest ?? "") && typeof adapter.dispatch === "function";
+      if (result.readyToDispatch) result.dispatchAuthorization = dispatchAuthorization(meta, result.preview);
     }
     return result;
   }
@@ -185,6 +186,27 @@ export async function operate(action, adapter, { edition, date, approval } = {})
       await adapter.recordTest(meta, result.test.messageId);
       result.gmailApproval = `GMAIL:${meta.campaignKey}:${meta.identity.contentManifestDigest}:${result.test.messageId}`;
     }
+    return result;
+  }
+  if (action === "dispatch") {
+    if (!v31 || typeof adapter.dispatch !== "function") fail("dispatch_runner_not_available");
+    let authorized;
+    try { authorized = dispatchScope(meta, approval); }
+    catch { return { ...result, dispatch: dispatchPreflightStop("dispatch_authorization_or_audience_changed") }; }
+    try { await verifyPublication(adapter, meta, true); }
+    catch { return { ...result, dispatch: dispatchPreflightStop("dispatch_publication_not_verified") }; }
+    try { result.dispatch = await adapter.dispatch(meta, authorized); }
+    catch { fail("dispatch_uncertain_no_retry", await auditAfterUncertainty(adapter, meta)); }
+    if (isDispatchPreflightStop(result.dispatch)) return result;
+    const a = validateAudit(await adapter.audit(), meta);
+    if (result.dispatch?.preparedOnce !== true || result.dispatch?.sentOnce !== true ||
+        result.dispatch.campaignId !== a.campaignId || a.deliveryCount !== authorized.eligibleCount ||
+        !sameAudience(a, authorized) || a.campaignStatus !== "completed" || a.acceptedCount !== a.deliveryCount ||
+        a.preparedCount || a.sendingCount || a.failedCount || a.unknownCount ||
+        result.dispatch.audienceFrozenAt !== a.audienceFrozenAt) {
+      fail("dispatch_not_fully_reconciled_no_retry", aggregateAudit(a));
+    }
+    result.audit = a;
     return result;
   }
   if (action === "prepare") {

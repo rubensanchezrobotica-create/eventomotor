@@ -8,7 +8,7 @@ import { GateError, operate } from "./core.mjs";
 import { withSafeGet } from "./http.mjs";
 import { FIRST_V3_EDITION, V3_TIMING } from "../../lib/newsletter/capacity-policy.mjs";
 import { inspectOperatorQuota } from "./v31-quota.mjs";
-import { editionRootMatches, isV31 } from "./v31-contract.mjs";
+import { assertDispatchLock, editionRootMatches, isDispatchPreflightStop, isV31 } from "./v31-contract.mjs";
 import { runChildOnce } from "./runner-process.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -63,9 +63,10 @@ async function runV3(action, meta, before) {
   const answer = child(join(here, "v3-entry.cjs"), [], {
     NEWSLETTER_MODE: "live", NEWSLETTER_MAIL_TRANSPORT: "resend", NEWSLETTER_PUBLIC_LAUNCH_ENABLED: "public-newsletter-live",
     [`NEWSLETTER_EDITION_${edition}_CAMPAIGN_ARMED`]: meta.campaignArm,
-  }, { input, timeout: action === "send" ? V3_TIMING.hardTimeoutMs : 120_000 });
+  }, { input, timeout: action === "send" || action === "dispatch" ? V3_TIMING.hardTimeoutMs : 120_000 });
   let result;
   try { result = JSON.parse(answer); } catch { throw new GateError("v3_runner_result_uncertain_no_retry"); }
+  if (action === "dispatch" && isDispatchPreflightStop(result)) return result;
   if (result?.invokedOnce !== true) throw new GateError("v3_runner_result_uncertain_no_retry");
   return result;
 }
@@ -152,6 +153,12 @@ const adapter = {
       [`NEWSLETTER_EDITION_${edition}_CAMPAIGN_ARMED`]: meta.campaignArm,
     });
     return { invokedOnce: true };
+  },
+  async dispatch(meta, before) {
+    if (!isV31(edition, meta.workflowProtocol)) throw new GateError("workflow_protocol_mismatch");
+    if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY || !process.env.NEWSLETTER_RESEND_API_KEY) throw new GateError("production_credential_unavailable");
+    assertDispatchLock(meta.campaignKey, process.env);
+    return runV3("dispatch", meta, before);
   },
   async send(meta, audit) {
     if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY || !process.env.NEWSLETTER_RESEND_API_KEY) throw new GateError("production_credential_unavailable");

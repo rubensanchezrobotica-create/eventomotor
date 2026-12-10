@@ -7,7 +7,7 @@ const { spawnSync } = require("node:child_process");
 async function main() {
   const { FIRST_V3_EDITION, resolveCapacityPolicy, V3_TIMING } = await import("../../lib/newsletter/capacity-policy.mjs");
   const { inspectOperatorQuota } = await import("./v31-quota.mjs");
-  const { editionRootMatches, isV31 } = await import("./v31-contract.mjs");
+  const { assertDispatchLock, editionRootMatches, isV31 } = await import("./v31-contract.mjs");
   const { createV3Repository } = await import("./v3-repository.mjs");
   const { executeV3Campaign, parseV3Invocation } = await import("./v3-engine.mjs");
   if (["CI", "VERCEL", "VERCEL_ENV"].some((key) => process.env[key] !== undefined) ||
@@ -22,7 +22,7 @@ async function main() {
   const root = process.cwd();
   if (!Number.isInteger(n) || n < FIRST_V3_EDITION || n > 99 || !editionRootMatches(root, n) ||
       typeof input.date !== "string" || !/^20\d{2}-\d{2}-\d{2}$/.test(input.date) ||
-      !["prepare", "send"].includes(input.action)) throw new Error("edition_invocation_invalid");
+      !["prepare", "send", "dispatch"].includes(input.action)) throw new Error("edition_invocation_invalid");
   const key = `agenda_motor_${input.date.replaceAll("-", "_")}`;
   const branch = spawnSync("git", ["branch", "--show-current"], { encoding: "utf8", windowsHide: true, timeout: 10_000 });
   if (branch.status !== 0 || branch.stdout.trim() !== `codex/newsletter-edition-${n}` ||
@@ -35,7 +35,11 @@ async function main() {
   const prefix = `NEWSLETTER_EDITION_${n}_`;
   const policy = resolveCapacityPolicy(n, campaign[`${prefix}CAPACITY_POLICY`]);
   const workflowProtocol = campaign[`${prefix}WORKFLOW_PROTOCOL`];
-  isV31(n, workflowProtocol);
+  const v31 = isV31(n, workflowProtocol);
+  if (input.action === "dispatch") {
+    if (!v31) throw new Error("workflow_protocol_mismatch");
+    assertDispatchLock(key, process.env);
+  }
   const identity = campaign[`newsletterEdition${n}CampaignIdentity`]();
   const content = get("content");
   const source = await get("source.server")[`loadNewsletterEdition${n}Source`]();
@@ -59,11 +63,16 @@ async function main() {
       apiKey: process.env.NEWSLETTER_RESEND_API_KEY, timeoutMs: V3_TIMING.providerTimeoutMs, closeResponseOnExit: true,
     });
   };
-  let provider;
+  // Construction is local. For dispatch, confirm the sender and renderer
+  // can be loaded before touching the snapshot.
+  const render = content[`prepareEdition${n}Content`];
+  if (input.action === "dispatch" && typeof render !== "function") throw new Error("send_dependencies_unavailable");
+  let provider = input.action === "dispatch" ? providerFactory() : undefined;
   const result = await executeV3Campaign({ input, meta, repo, env: process.env,
     quota: (count) => inspectOperatorQuota({ meta, count, evidence: input.evidence, budget: repo.budget, env: process.env }),
-    provider: input.action === "send" ? { sendEmail(payload) { provider ??= providerFactory(); return provider.sendEmail(payload); } } : undefined,
-    render: (variant, unsubscribe) => content[`prepareEdition${n}Content`](source, variant, unsubscribe),
+    provider: input.action === "send" || input.action === "dispatch" ?
+      { sendEmail(payload) { provider ??= providerFactory(); return provider.sendEmail(payload); } } : undefined,
+    render: (variant, unsubscribe) => render(source, variant, unsubscribe),
   });
   process.stdout.write(JSON.stringify(result) + "\n");
 }
