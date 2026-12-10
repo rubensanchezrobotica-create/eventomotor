@@ -5,7 +5,8 @@ param(
   [string]$Date,
   [string]$Worktree,
   [string]$Approval,
-  [string]$Variant = 'madrid'
+  [string]$Variant = 'madrid',
+  [string]$QuotaEvidence
 )
 $ErrorActionPreference = 'Stop'
 $vault = Join-Path $env:USERPROFILE 'AppData\Local\EventoMotor\NewsletterOperator\credentials.json'
@@ -55,7 +56,8 @@ try {
   } catch {
     throw 'credential_store_unreadable'
   }
-  $requiredNames = if ($Action -eq 'test' -or $Action -eq 'send' -or $Action -eq 'credential-status') { $names }
+  $v3 = $Edition -ge 19
+  $requiredNames = if ($Action -eq 'test' -or $Action -eq 'send' -or $Action -eq 'credential-status' -or ($v3 -and $Action -eq 'prepare')) { $names }
     else { @('NEXT_PUBLIC_SUPABASE_URL','SUPABASE_SERVICE_ROLE_KEY') }
   foreach ($name in $requiredNames) {
     if (-not ($stored.PSObject.Properties.Name -contains $name)) { throw 'credential_store_incomplete' }
@@ -63,6 +65,20 @@ try {
     if ([string]::IsNullOrWhiteSpace($value)) { throw 'credential_store_incomplete' }
     if ($Action -ne 'credential-status') { [Environment]::SetEnvironmentVariable($name, $value, 'Process') }
     $value = $null
+  }
+  if ($v3 -and $Action -eq 'preview') {
+    # Preview must still report the audience if the optional provider credential is absent.
+    [Environment]::SetEnvironmentVariable('NEWSLETTER_RESEND_API_KEY', $null, 'Process')
+    if ($stored.PSObject.Properties.Name -contains 'NEWSLETTER_RESEND_API_KEY') {
+      try {
+        $value = Get-Plain $stored.NEWSLETTER_RESEND_API_KEY
+        if (-not [string]::IsNullOrWhiteSpace($value)) {
+          [Environment]::SetEnvironmentVariable('NEWSLETTER_RESEND_API_KEY', $value, 'Process')
+        }
+      } catch {
+        Write-Verbose 'resend_credential_unavailable_for_quota_diagnostic'
+      } finally { $value = $null }
+    }
   }
   if ($Action -eq 'credential-status') {
     Write-Output 'CREDENTIAL_STORE=DECRYPTABLE_FOR_CURRENT_WINDOWS_USER'
@@ -84,6 +100,7 @@ try {
   if ($Worktree) { $arguments += @('--worktree', $Worktree) }
   if ($Approval) { $arguments += @('--approval', $Approval) }
   if ($Variant) { $arguments += @('--variant', $Variant) }
+  if ($QuotaEvidence) { $arguments += @('--quota-evidence', $QuotaEvidence) }
   & node @arguments
   if ($LASTEXITCODE -ne 0) { throw 'newsletter_operator_stopped' }
   $operationSucceeded = $true

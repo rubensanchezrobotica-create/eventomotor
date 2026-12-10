@@ -63,6 +63,9 @@ jobs:
       - name: Manual campaign tests
         run: npm run test:newsletter-campaign
 
+      - name: Newsletter operator and V3 isolated database tests
+        run: npm run test:newsletter-operator
+
       - name: Edition 02 tests
         run: npm run test:newsletter-edition02
 
