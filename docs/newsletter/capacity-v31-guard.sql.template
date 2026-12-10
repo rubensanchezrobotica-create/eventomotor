@@ -1,0 +1,135 @@
+-- Shared V3.1 journal. Install once, separately authorized. No campaign or audience writes.
+-- The checked-in candidate always aborts. The V3.1 generator promotes only a separately approved artifact.
+begin;
+do $$ begin raise exception 'V31_GUARD_CANDIDATE_NOT_FOR_INSTALL'; end; $$;
+
+create schema if not exists newsletter_operator_private;
+revoke all on schema newsletter_operator_private from public, anon, authenticated, service_role;
+
+create table newsletter_operator_private.workflow (
+  edition_key text primary key,
+  digest text not null,
+  test_reserved_at timestamptz not null default pg_catalog.clock_timestamp(),
+  message_id text unique,
+  gmail_approved_at timestamptz,
+  reserved_at timestamptz,
+  reserved_count integer,
+  claim_addresses jsonb,
+  check (edition_key ~ '^agenda_motor_20[0-9]{2}_[0-9]{2}_[0-9]{2}$' and digest ~ '^[0-9a-f]{64}$'),
+  check (gmail_approved_at is null or message_id is not null),
+  check ((reserved_at is null and reserved_count is null and claim_addresses is null) or
+    (reserved_at is not null and reserved_count is not null and reserved_count between 1 and 2000 and claim_addresses is not null))
+);
+alter table newsletter_operator_private.workflow enable row level security;
+revoke all on table newsletter_operator_private.workflow from public, anon, authenticated, service_role;
+
+-- Count full V3.1 reservations, including uncertainty; do not count their delivery rows twice.
+-- Reuse existing attempt_count for editions predating the journal. Keep earlier attempts in
+-- scope if they were last touched this month; for running old campaigns reserve their full remainder.
+create function newsletter_operator_private.monthly_units(p_at timestamptz)
+returns bigint language sql stable set search_path = ''
+as $$
+  with period as (
+    select pg_catalog.date_trunc('month', p_at, 'UTC') as begins
+  )
+  select
+    (select pg_catalog.count(*) from newsletter_operator_private.workflow, period where test_reserved_at >= begins)
+    + coalesce((select pg_catalog.sum(reserved_count) from newsletter_operator_private.workflow, period where reserved_at >= begins), 0)
+    + coalesce((select pg_catalog.sum(case when c.status = 'sending' then greatest(d.attempt_count, 1)
+                                          else d.attempt_count end)
+                from public.newsletter_campaign_deliveries d
+                join public.newsletter_campaigns c on c.id = d.campaign_id
+                left join newsletter_operator_private.workflow w on w.edition_key = c.edition_key,
+                period
+                where (w.reserved_at is null or w.reserved_at < begins)
+                  and (c.status = 'sending' or d.last_attempt_at >= begins)), 0);
+$$;
+revoke all on function newsletter_operator_private.monthly_units(timestamptz) from public, anon, authenticated, service_role;
+
+-- One service-role facade. Only aggregate accounting and the protected test receipt can leave the journal.
+create function public.newsletter_operator_v31(
+  p_op text, p_edition_key text, p_digest text, p_message_id text, p_budget_buffer integer
+)
+returns table (outcome text, counted integer, message_id text, approved boolean)
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_row newsletter_operator_private.workflow%rowtype;
+  v_now timestamptz := pg_catalog.clock_timestamp();
+begin
+  if p_edition_key is null or p_edition_key !~ '^agenda_motor_20[0-9]{2}_[0-9]{2}_[0-9]{2}$'
+    or p_digest is null or p_digest !~ '^[0-9a-f]{64}$'
+    or p_budget_buffer < 0 or p_budget_buffer >= 12000 then raise exception 'invalid V3.1 journal identity'; end if;
+  if p_op = 'budget' then
+    return query select 'ok'::text, least(newsletter_operator_private.monthly_units(v_now),12000)::integer, null::text, false;
+    return;
+  end if;
+  if p_op not in ('proof','reserve-test','record-test','approve-gmail') or p_op is null then
+    raise exception 'invalid V3.1 journal operation';
+  end if;
+  if p_op <> 'proof' then
+    perform pg_catalog.pg_advisory_xact_lock(827203101);
+    if exists (select 1 from public.newsletter_campaigns c where c.edition_key=p_edition_key) then
+      raise exception 'V3.1 test or approval blocked for existing campaign';
+    end if;
+  end if;
+  if p_op = 'reserve-test' then
+    if p_budget_buffer is not null and newsletter_operator_private.monthly_units(v_now) + p_budget_buffer + 1 + 25 > 12000 then
+      raise exception 'V3.1 internal budget exhausted';
+    end if;
+    insert into newsletter_operator_private.workflow(edition_key,digest) values(p_edition_key,p_digest);
+  elsif p_op in ('record-test','approve-gmail') then
+    if p_message_id is null or p_message_id !~ '^[A-Za-z0-9_.-]{1,120}$' then raise exception 'invalid V3.1 receipt'; end if;
+    if p_op = 'record-test' then
+      update newsletter_operator_private.workflow w set message_id=p_message_id
+      where w.edition_key=p_edition_key and w.digest=p_digest and w.message_id is null;
+    else
+      update newsletter_operator_private.workflow w set gmail_approved_at=coalesce(w.gmail_approved_at,v_now)
+      where w.edition_key=p_edition_key and w.digest=p_digest and w.message_id=p_message_id;
+    end if;
+    if not found then raise exception 'V3.1 test receipt mismatch'; end if;
+  end if;
+  select * into v_row from newsletter_operator_private.workflow w where w.edition_key=p_edition_key;
+  if v_row.digest is not null and v_row.digest <> p_digest then raise exception 'V3.1 journal digest mismatch'; end if;
+  return query select 'ok'::text, null::integer, v_row.message_id, v_row.gmail_approved_at is not null;
+end;
+$$;
+revoke all on function public.newsletter_operator_v31(text,text,text,text,integer) from public, anon, authenticated;
+grant execute on function public.newsletter_operator_v31(text,text,text,text,integer) to service_role;
+
+-- Called only inside the edition's atomic prepared -> sending transaction.
+-- Pessimistically reserve every intended delivery; do not refund an interrupted run.
+create function newsletter_operator_private.reserve_send(
+  p_edition_key text, p_digest text, p_campaign_id uuid, p_count integer, p_budget_buffer integer
+)
+returns void language plpgsql set search_path = ''
+as $$
+declare
+  v_now timestamptz := pg_catalog.clock_timestamp();
+  v_addresses jsonb;
+begin
+  if p_count is null or p_count not between 1 and 2000 or p_budget_buffer < 0 or p_budget_buffer >= 12000 then
+    raise exception 'invalid V3.1 send reservation';
+  end if;
+  -- No reservation can straddle accounting months under the two-hour hard delivery limit.
+  if v_now + interval '2 hours' >= (pg_catalog.date_trunc('month', v_now at time zone 'UTC') + interval '1 month') at time zone 'UTC' then
+    raise exception 'V3.1 budget month rollover; do not start';
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(827203101);
+  if p_budget_buffer is not null and newsletter_operator_private.monthly_units(v_now) + p_budget_buffer
+    + p_count + greatest(25, (p_count + 19) / 20) > 12000 then raise exception 'V3.1 internal budget exhausted'; end if;
+  select pg_catalog.jsonb_object_agg(d.id::text, pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+    pg_catalog.jsonb_build_array(d.subscriber_id,s.email_normalized,d.content_variant)::text,'UTF8')),'hex'))
+  into v_addresses from public.newsletter_campaign_deliveries d join public.newsletter_subscribers s on s.id=d.subscriber_id
+  where d.campaign_id=p_campaign_id;
+  if v_addresses is null or (select pg_catalog.count(*) from pg_catalog.jsonb_object_keys(v_addresses)) <> p_count then
+    raise exception 'V3.1 reservation audience mismatch';
+  end if;
+  update newsletter_operator_private.workflow w set reserved_at=v_now,reserved_count=p_count,claim_addresses=v_addresses
+  where w.edition_key=p_edition_key and w.digest=p_digest and w.gmail_approved_at is not null and w.reserved_at is null;
+  if not found then raise exception 'V3.1 Gmail approval missing or send reservation already consumed'; end if;
+end;
+$$;
+revoke all on function newsletter_operator_private.reserve_send(text,text,uuid,integer,integer) from public, anon, authenticated, service_role;
+
+commit;

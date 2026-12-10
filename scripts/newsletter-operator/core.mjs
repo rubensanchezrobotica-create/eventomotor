@@ -1,4 +1,6 @@
 import { assertRpcCapacity, capacityDiagnostic, LEGACY_CAPACITY, resolveCapacityPolicy, validV3Date } from "../../lib/newsletter/capacity-policy.mjs";
+import { approvedGmailMessage, digestPattern, isV31, receiptPattern } from "./v31-contract.mjs";
+import { budgetBufferFor } from "./v31-quota.mjs";
 
 export class GateError extends Error {
   constructor(code, audit = null) { super(code); this.name = "GateError"; this.code = code; this.audit = audit; }
@@ -97,10 +99,26 @@ async function auditAfterUncertainty(adapter, meta) {
   catch { return null; }
 }
 
+async function verifyPublication(adapter, meta, parallel) {
+  if (!parallel) {
+    await adapter.verifyAssets(meta);
+    await adapter.verifyLinks(meta);
+    return;
+  }
+  // Two independent streams, not N simultaneous requests. Wait for both to
+  // consume/cancel all responses before continuing or reporting an error.
+  const checks = await Promise.allSettled([adapter.verifyAssets(meta), adapter.verifyLinks(meta)]);
+  const failed = checks.find((check) => check.status === "rejected");
+  if (failed) throw failed.reason;
+}
+
 export async function operate(action, adapter, { edition, date, approval } = {}) {
+  // The combined runner is deliberately not connected in this draft.
+  if (action === "dispatch") fail("dispatch_runner_not_available");
   const meta = validateMeta(await adapter.meta(), edition, date);
   const policy = policyOf(meta);
   const v3 = policy !== LEGACY_CAPACITY;
+  const v31 = isV31(edition, meta.workflowProtocol);
   const diagnostic = { diagnostic: v3 };
   const result = { action, edition, campaignKey: meta.campaignKey };
   if (action === "status") {
@@ -113,17 +131,32 @@ export async function operate(action, adapter, { edition, date, approval } = {})
     }
     return result;
   }
-  if (action === "preview") {
-    await adapter.verifyAssets(meta);
-    await adapter.verifyLinks(meta);
+  if (action === "preview" || action === "approve-gmail") {
+    if (action === "approve-gmail" && !v31) fail("workflow_protocol_mismatch");
+    await verifyPublication(adapter, meta, v31);
     const row = await adapter.preview();
     result.preview = validatePreview(row, meta, diagnostic);
+    if (action === "approve-gmail") {
+      requireFreshPreview(result.preview);
+      if (!digestPattern.test(result.preview.audienceDigest ?? "")) fail("dispatch_audience_digest_missing");
+      let messageId;
+      try { messageId = approvedGmailMessage(meta, approval); }
+      catch { fail("gmail_review_authorization_missing"); }
+      await adapter.approveGmail(meta, messageId);
+      result.gmail = { approved: true, messageId };
+    }
     result.readyToPrepare = (() => { try { requireFreshPreview(result.preview); return true; } catch { return false; } })();
     if (v3) {
       result.capacity = capacityDiagnostic(policy, result.preview.eligibleCount);
       result.quota = result.capacity.excess ? { status: "not_checked", reason: "audience_over_capacity" }
         : await quotaDiagnostic(adapter, meta, result.preview.eligibleCount);
       result.readyToPrepare &&= !result.capacity.excess && result.quota.status === "ready";
+    }
+    if (v31 && result.readyToPrepare) {
+      const proof = await adapter.gmailProof(meta);
+      result.gmailApproved = proof?.approved === true && receiptPattern.test(proof.messageId ?? "");
+      result.subject = meta.subject;
+      result.readyToDispatch = false;
     }
     return result;
   }
@@ -140,12 +173,18 @@ export async function operate(action, adapter, { edition, date, approval } = {})
     return result;
   }
   if (action === "test") {
-    if (approval !== `TEST:${meta.campaignKey}`) fail("test_authorization_missing");
+    const expected = v31 ? `TEST:${meta.campaignKey}:${meta.identity.contentManifestDigest}` : `TEST:${meta.campaignKey}`;
+    if (approval !== expected) fail("test_authorization_missing");
     requireFreshPreview(validatePreview(await adapter.preview(), meta));
-    await adapter.verifyAssets(meta);
-    await adapter.verifyLinks(meta);
+    await verifyPublication(adapter, meta, v31);
+    if (v31) await adapter.reserveTest(meta, budgetBufferFor(await requireQuota(adapter, meta, 1)));
     result.test = await adapter.test(meta);
     if (result.test?.status !== "accepted" || !result.test?.messageId) fail("test_provider_uncertain_no_retry");
+    if (v31) {
+      if (!receiptPattern.test(result.test.messageId)) fail("test_provider_uncertain_no_retry");
+      await adapter.recordTest(meta, result.test.messageId);
+      result.gmailApproval = `GMAIL:${meta.campaignKey}:${meta.identity.contentManifestDigest}:${result.test.messageId}`;
+    }
     return result;
   }
   if (action === "prepare") {

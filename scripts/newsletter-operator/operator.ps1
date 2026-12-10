@@ -1,15 +1,18 @@
 param(
-  [ValidateSet('setup','credential-status','status','preview','test','prepare','audit','send','report')]
+  [ValidateSet('setup','credential-status','configure-quota','status','preview','test','approve-gmail','prepare','audit','send','report')]
   [string]$Action = 'credential-status',
   [int]$Edition,
   [string]$Date,
   [string]$Worktree,
   [string]$Approval,
   [string]$Variant = 'madrid',
-  [string]$QuotaEvidence
+  [string]$QuotaEvidence,
+  [ValidateRange(2,100000)][int]$TeamRateLimit,
+  [ValidateRange(0,11999)][int]$LegacyTestAllowance
 )
 $ErrorActionPreference = 'Stop'
 $vault = Join-Path $env:USERPROFILE 'AppData\Local\EventoMotor\NewsletterOperator\credentials.json'
+$policyFile = Join-Path (Split-Path -Parent $vault) 'quota-v31.dpapi'
 $names = @('NEXT_PUBLIC_SUPABASE_URL','SUPABASE_SERVICE_ROLE_KEY','NEWSLETTER_RESEND_API_KEY')
 function Get-Plain([string]$cipher) {
   $secure = $null
@@ -47,6 +50,36 @@ if (-not (Test-Path -LiteralPath $vault)) {
   Write-Output 'CREDENTIAL_STORE=NOT_AVAILABLE_IN_THIS_SESSION'
   exit 2
 }
+function Get-VaultBinding($entry) {
+  $material = "$($entry.NEXT_PUBLIC_SUPABASE_URL):$($entry.NEWSLETTER_RESEND_API_KEY)"
+  return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($material)))
+}
+if ($Action -eq 'configure-quota') {
+  if ((Test-Path Env:CI) -or (Test-Path Env:VERCEL) -or (Test-Path Env:VERCEL_ENV) -or $env:NODE_ENV -eq 'production') {
+    throw 'remote_runtime_blocked'
+  }
+  if ($Approval -cne 'ALLOW-UNVERIFIED-QUOTA:resend-pro:50000:12000:2:OVERAGE-OFF' -or
+      -not $PSBoundParameters.ContainsKey('TeamRateLimit') -or -not $PSBoundParameters.ContainsKey('LegacyTestAllowance')) {
+    throw 'admin_quota_authorization_missing'
+  }
+  $stored = Get-Content -LiteralPath $vault -Raw | ConvertFrom-Json
+  if (-not $stored.NEXT_PUBLIC_SUPABASE_URL -or -not $stored.NEWSLETTER_RESEND_API_KEY) { throw 'credential_store_incomplete' }
+  $config = @{
+    schema = 'resend-v31-pro-guard-v1'; providerMonthlyIncluded = 50000; internalMonthlyMax = 12000
+    sendsPerSecondMax = 2; overageDisabled = $true; teamRatePerSecond = $TeamRateLimit
+    legacyTestAllowance = $LegacyTestAllowance; approvedAt = [DateTimeOffset]::UtcNow.ToString('o')
+    vaultBinding = Get-VaultBinding $stored
+  } | ConvertTo-Json -Compress
+  $secure = ConvertTo-SecureString $config -AsPlainText -Force
+  try { $cipher = ConvertFrom-SecureString $secure } finally { $secure.Dispose() }
+  $stream = [IO.File]::Open($policyFile, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+  try {
+    $bytes = [Text.Encoding]::UTF8.GetBytes($cipher)
+    $stream.Write($bytes, 0, $bytes.Length)
+  } finally { $stream.Dispose() }
+  Write-Output 'INTERNAL_QUOTA_POLICY=CONFIGURED; QUOTA_REAL=NOT_VERIFIED'
+  exit 0
+}
 $lockStream = $null
 $lockPath = $null
 $operationSucceeded = $false
@@ -66,7 +99,7 @@ try {
     if ($Action -ne 'credential-status') { [Environment]::SetEnvironmentVariable($name, $value, 'Process') }
     $value = $null
   }
-  if ($v3 -and $Action -eq 'preview') {
+  if ($v3 -and $Action -in @('preview','approve-gmail')) {
     # Preview must still report the audience if the optional provider credential is absent.
     [Environment]::SetEnvironmentVariable('NEWSLETTER_RESEND_API_KEY', $null, 'Process')
     if ($stored.PSObject.Properties.Name -contains 'NEWSLETTER_RESEND_API_KEY') {
@@ -85,7 +118,16 @@ try {
     exit 0
   }
   if (-not $Edition -or -not $Date) { throw 'edition_and_date_required' }
-  if ($Action -in @('test','prepare','send')) {
+  [Environment]::SetEnvironmentVariable('NEWSLETTER_V31_POLICY', $null, 'Process')
+  if ($Edition -ge 20 -and $Action -in @('preview','test','approve-gmail','prepare','send') -and (Test-Path -LiteralPath $policyFile)) {
+    try {
+      $policy = (Get-Plain (Get-Content -LiteralPath $policyFile -Raw)) | ConvertFrom-Json
+      if ($policy.vaultBinding -cne (Get-VaultBinding $stored)) { throw 'quota_policy_credential_binding_changed' }
+      $policy.PSObject.Properties.Remove('vaultBinding')
+      [Environment]::SetEnvironmentVariable('NEWSLETTER_V31_POLICY', ($policy | ConvertTo-Json -Compress), 'Process')
+    } catch { throw 'quota_policy_unavailable_for_this_windows_user' }
+  }
+  if ($Action -in @('test','approve-gmail','prepare','send')) {
     if ($Date -notmatch '^20\d{2}-\d{2}-\d{2}$') { throw 'edition_date_invalid' }
     $lockName = 'agenda_motor_' + $Date.Replace('-', '_') + '.lock'
     $lockPath = Join-Path (Split-Path -Parent $vault) $lockName
@@ -116,5 +158,6 @@ try {
     }
   } finally {
     foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
+    [Environment]::SetEnvironmentVariable('NEWSLETTER_V31_POLICY', $null, 'Process')
   }
 }

@@ -1,12 +1,13 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- load the sealed edition's own TypeScript via the existing tsx loader. */
 // Runs in the canonical edition worktree; the launcher owns its lock.
-const { join, basename } = require("node:path");
+const { join } = require("node:path");
 const { existsSync } = require("node:fs");
 const { spawnSync } = require("node:child_process");
 
 async function main() {
   const { FIRST_V3_EDITION, resolveCapacityPolicy, V3_TIMING } = await import("../../lib/newsletter/capacity-policy.mjs");
-  const { inspectResendQuota } = await import("../../lib/newsletter/resend-quota.mjs");
+  const { inspectOperatorQuota } = await import("./v31-quota.mjs");
+  const { editionRootMatches, isV31 } = await import("./v31-contract.mjs");
   const { createV3Repository } = await import("./v3-repository.mjs");
   const { executeV3Campaign, parseV3Invocation } = await import("./v3-engine.mjs");
   if (["CI", "VERCEL", "VERCEL_ENV"].some((key) => process.env[key] !== undefined) ||
@@ -19,7 +20,7 @@ async function main() {
   const input = parseV3Invocation(raw);
   const n = input.edition;
   const root = process.cwd();
-  if (!Number.isInteger(n) || n < FIRST_V3_EDITION || n > 99 || basename(root) !== `eventomotor-newsletter-edition-${n}` ||
+  if (!Number.isInteger(n) || n < FIRST_V3_EDITION || n > 99 || !editionRootMatches(root, n) ||
       typeof input.date !== "string" || !/^20\d{2}-\d{2}-\d{2}$/.test(input.date) ||
       !["prepare", "send"].includes(input.action)) throw new Error("edition_invocation_invalid");
   const key = `agenda_motor_${input.date.replaceAll("-", "_")}`;
@@ -33,6 +34,8 @@ async function main() {
   const campaign = get("campaign");
   const prefix = `NEWSLETTER_EDITION_${n}_`;
   const policy = resolveCapacityPolicy(n, campaign[`${prefix}CAPACITY_POLICY`]);
+  const workflowProtocol = campaign[`${prefix}WORKFLOW_PROTOCOL`];
+  isV31(n, workflowProtocol);
   const identity = campaign[`newsletterEdition${n}CampaignIdentity`]();
   const content = get("content");
   const source = await get("source.server")[`loadNewsletterEdition${n}Source`]();
@@ -41,14 +44,14 @@ async function main() {
   // again to the edition's real code and seal rather than trusting stdin values.
   const supplied = input.meta ?? {};
   const meta = { ...supplied, edition: n, date: input.date,
-    capacityPolicy: policy, identity, campaignKey: identity.editionKey, subject: identity.subject,
+    capacityPolicy: policy, workflowProtocol, identity, campaignKey: identity.editionKey, subject: identity.subject,
     campaignArm: campaign[`${prefix}CAMPAIGN_ARMED_VALUE`] };
-  if (key !== identity.editionKey ||
+  if (key !== identity.editionKey || workflowProtocol !== supplied.workflowProtocol ||
       !["editionKey", "subject", "htmlSha256", "textSha256", "contentManifestDigest"].every((field) => identity[field] === supplied.identity?.[field])) {
     throw new Error("v3_invocation_identity_mismatch");
   }
   const client = require(join(root, "lib", "supabase.ts")).createSupabaseServerClient();
-  const repo = createV3Repository(client, n, identity);
+  const repo = createV3Repository(client, n, identity, workflowProtocol);
   if (!process.env.NEWSLETTER_RESEND_API_KEY) throw new Error("resend_credential_unavailable");
   const providerFactory = () => {
     const { FetchNewsletterResendClient } = require(join(root, "lib", "newsletter", "resend-client.server.ts"));
@@ -58,7 +61,7 @@ async function main() {
   };
   let provider;
   const result = await executeV3Campaign({ input, meta, repo, env: process.env,
-    quota: (count) => inspectResendQuota({ count, campaignKey: key, apiKey: process.env.NEWSLETTER_RESEND_API_KEY, evidence: input.evidence }),
+    quota: (count) => inspectOperatorQuota({ meta, count, evidence: input.evidence, budget: repo.budget, env: process.env }),
     provider: input.action === "send" ? { sendEmail(payload) { provider ??= providerFactory(); return provider.sendEmail(payload); } } : undefined,
     render: (variant, unsubscribe) => content[`prepareEdition${n}Content`](source, variant, unsubscribe),
   });

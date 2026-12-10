@@ -3,6 +3,8 @@ import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import { validateMeta, validatePreview, validateAudit, requireFreshPreview, requirePrepared } from "./core.mjs";
 import { assertCapacity, NEWSLETTER_CAPACITY_V3, resolveCapacityPolicy, validV3Date, V3_TIMING } from "../../lib/newsletter/capacity-policy.mjs";
+import { digestPattern, isV31, receiptPattern, sameAudience } from "./v31-contract.mjs";
+import { budgetBufferFor } from "./v31-quota.mjs";
 
 const productionFrom = "La Agenda Motor · EventoMotor <agenda@news.eventomotor.com>";
 const productionReply = "info@eventomotor.com";
@@ -36,6 +38,7 @@ export async function executeV3Campaign({ input, meta, repo, quota, provider, re
   assertRuntime(env);
   validateMeta(meta, input.edition, input.date);
   const policy = resolveCapacityPolicy(meta.edition, meta.capacityPolicy);
+  const v31 = isV31(meta.edition, meta.workflowProtocol);
   if (policy !== NEWSLETTER_CAPACITY_V3 || meta.subject.startsWith("[PRUEBA]") ||
       env.NEWSLETTER_MODE !== "live" || env.NEWSLETTER_MAIL_TRANSPORT !== "resend" ||
       env.NEWSLETTER_PUBLIC_LAUNCH_ENABLED !== "public-newsletter-live" ||
@@ -49,11 +52,18 @@ export async function executeV3Campaign({ input, meta, repo, quota, provider, re
     }
     return q;
   };
+  const checkGmail = async () => {
+    if (!v31) return;
+    const proof = await repo.gmailProof();
+    if (proof?.approved !== true || !receiptPattern.test(proof.messageId ?? "")) fail("gmail_review_missing");
+  };
   if (input.action === "prepare") {
     if (input.approval !== `PREPARE:${meta.campaignKey}:${meta.identity.contentManifestDigest}`) fail("prepare_authorization_missing");
     const before = validatePreview({ identity: meta.identity, summary: await repo.preview() }, meta);
     requireFreshPreview(before);
-    if (before.eligibleCount !== input.before?.eligibleCount || !sameProjection(before, input.before)) fail("audience_changed_pre_prepare");
+    if (before.eligibleCount !== input.before?.eligibleCount || !sameProjection(before, input.before) ||
+        v31 && (!digestPattern.test(before.audienceDigest ?? "") || !sameAudience(before, input.before))) fail("audience_changed_pre_prepare");
+    await checkGmail();
     await ensureQuota(before.eligibleCount);
     const frozen = validatePreview({ identity: meta.identity, summary: await repo.prepare(before) }, meta);
     const after = await audit();
@@ -61,14 +71,17 @@ export async function executeV3Campaign({ input, meta, repo, quota, provider, re
     if (frozen.campaignId !== after.campaignId || frozen.campaignStatus !== "prepared" ||
         frozen.audienceFrozenAt !== after.audienceFrozenAt || frozen.preparedCount !== after.preparedCount ||
         frozen.eligibleCount !== after.deliveryCount || !sameProjection(frozen, after) ||
-        before.eligibleCount !== after.deliveryCount || !sameProjection(before, after)) fail("frozen_snapshot_mismatch");
+        before.eligibleCount !== after.deliveryCount || !sameProjection(before, after) ||
+        v31 && (!sameAudience(before, after) || !sameAudience(frozen, after))) fail("frozen_snapshot_mismatch");
     return { invokedOnce: true };
   }
   if (input.action !== "send") fail("unknown_action");
   const before = await audit();
   requirePrepared(before);
   if (!sameSnapshot(before, input.before ?? {}) ||
+      v31 && (!digestPattern.test(before.audienceDigest ?? "") || !sameAudience(before, input.before ?? {})) ||
       input.approval !== `SEND:${meta.campaignKey}:${before.campaignId}:${before.deliveryCount}`) fail("send_authorization_missing_or_snapshot_changed");
+  await checkGmail();
   assertCapacity(policy, before.deliveryCount);
   if (!provider || typeof render !== "function") fail("send_dependencies_unavailable");
   const q = await ensureQuota(before.deliveryCount);
@@ -76,8 +89,9 @@ export async function executeV3Campaign({ input, meta, repo, quota, provider, re
     if (!Number.isFinite(clock.now()) || clock.now() + reserveMs > deadline) fail("send_budget_exhausted_no_retry");
   };
   checkClock(V3_TIMING.deliveryReserveMs + V3_TIMING.finalAuditReserveMs);
-  const started = validateAudit(await repo.startSend(before), meta);
+  const started = validateAudit(await repo.startSend(before, v31 ? budgetBufferFor(q) : null), meta);
   if (started.campaignStatus !== "sending" || !sameSnapshot(started, before) ||
+      v31 && !sameAudience(started, before) ||
       started.preparedCount !== before.deliveryCount || started.sendingCount ||
       started.acceptedCount || started.failedCount || started.unknownCount) fail("send_start_snapshot_mismatch");
 
@@ -135,7 +149,7 @@ export async function executeV3Campaign({ input, meta, repo, quota, provider, re
     variantCounts[claim.contentVariant]++;
   }
   const after = await audit();
-  if (!sameSnapshot(before, after) || variantCounts.national !== before.nationalCount ||
+  if (!sameSnapshot(before, after) || v31 && !sameAudience(before, after) || variantCounts.national !== before.nationalCount ||
       variantCounts.madrid !== before.madridCount || after.campaignStatus !== "completed" ||
       after.acceptedCount !== after.deliveryCount || after.preparedCount || after.sendingCount ||
       after.failedCount || after.unknownCount) fail("send_reconciliation_failed_no_retry");
