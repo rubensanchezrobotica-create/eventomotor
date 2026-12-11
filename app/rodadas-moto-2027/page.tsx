@@ -132,7 +132,8 @@ export default async function RodadasMoto2027Page({ searchParams }: { searchPara
                 <p>{calendar.filteredCount} {calendar.filteredCount === 1 ? "convocatoria" : "convocatorias"}</p>
               </header>
               <div className={v2.filters}>
-                <form action={pathname + "#eventos"} method="get" className={annual.filterForm}>
+                <form action={pathname + "#eventos"} method="get" className={annual.filterForm}
+                  key={JSON.stringify([query, calendar.page])}>
                   <label className={v2.filterField + " " + annual.searchField}>
                     <span id="rodadas-buscar">Buscar</span>
                     <input aria-labelledby="rodadas-buscar" name="q" defaultValue={query.q} placeholder="Evento, circuito o localidad" type="search" />
