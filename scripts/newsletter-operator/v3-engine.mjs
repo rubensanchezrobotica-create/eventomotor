@@ -3,6 +3,8 @@ import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import { validateMeta, validatePreview, validateAudit, requireFreshPreview, requirePrepared } from "./core.mjs";
 import { assertCapacity, NEWSLETTER_CAPACITY_V3, resolveCapacityPolicy, validV3Date, V3_TIMING } from "../../lib/newsletter/capacity-policy.mjs";
+import { digestPattern, dispatchPreflightStop, dispatchScope, isV31, receiptPattern, sameAudience } from "./v31-contract.mjs";
+import { budgetBufferFor } from "./v31-quota.mjs";
 
 const productionFrom = "La Agenda Motor · EventoMotor <agenda@news.eventomotor.com>";
 const productionReply = "info@eventomotor.com";
@@ -23,9 +25,13 @@ export function parseV3Invocation(raw) {
   const input = JSON.parse(raw);
   if (!input || typeof input !== "object" || Array.isArray(input) ||
       Object.keys(input).some((key) => !["action", "edition", "date", "approval", "meta", "before", "evidence"].includes(key)) ||
-      !["prepare", "send"].includes(input.action) || !validV3Date(input.date) ||
-      typeof input.approval !== "string" || input.approval.length > 200) fail("v3_invocation_input_invalid");
+      !["prepare", "send", "dispatch"].includes(input.action) || !validV3Date(input.date) ||
+      typeof input.approval !== "string" || input.approval.length > 220) fail("v3_invocation_input_invalid");
   resolveCapacityPolicy(input.edition, input.meta?.capacityPolicy);
+  if (input.action === "dispatch") {
+    if (!isV31(input.edition, input.meta?.workflowProtocol)) fail("workflow_protocol_mismatch");
+    dispatchScope(input.meta, input.approval);
+  }
   assertCapacity(NEWSLETTER_CAPACITY_V3, input.action === "send" ? input.before?.deliveryCount : input.before?.eligibleCount);
   return input;
 }
@@ -36,48 +42,86 @@ export async function executeV3Campaign({ input, meta, repo, quota, provider, re
   assertRuntime(env);
   validateMeta(meta, input.edition, input.date);
   const policy = resolveCapacityPolicy(meta.edition, meta.capacityPolicy);
+  const v31 = isV31(meta.edition, meta.workflowProtocol);
   if (policy !== NEWSLETTER_CAPACITY_V3 || meta.subject.startsWith("[PRUEBA]") ||
       env.NEWSLETTER_MODE !== "live" || env.NEWSLETTER_MAIL_TRANSPORT !== "resend" ||
       env.NEWSLETTER_PUBLIC_LAUNCH_ENABLED !== "public-newsletter-live" ||
       env[`NEWSLETTER_EDITION_${meta.edition}_CAMPAIGN_ARMED`] !== meta.campaignArm) fail("v3_mutation_not_armed");
   const audit = async () => validateAudit(await repo.audit(), meta);
-  const ensureQuota = async (count) => {
-    const q = await quota(count);
-    if (q?.status !== "ready" || !Number.isSafeInteger(q.intervalMs) || q.intervalMs < V3_TIMING.minimumSendIntervalMs ||
-        !Number.isSafeInteger(q.rateWindowMs) || q.rateWindowMs < 1) {
-      fail("resend_capacity_not_ready");
-    }
-    return q;
+  const quotaReady = (q) => q?.status === "ready" &&
+    Number.isSafeInteger(q.intervalMs) && q.intervalMs >= V3_TIMING.minimumSendIntervalMs &&
+    Number.isSafeInteger(q.rateWindowMs) && q.rateWindowMs >= 1;
+  const gmailReady = async () => {
+    if (!v31) return true;
+    const proof = await repo.gmailProof();
+    return proof?.approved === true && receiptPattern.test(proof.messageId ?? "");
   };
-  if (input.action === "prepare") {
-    if (input.approval !== `PREPARE:${meta.campaignKey}:${meta.identity.contentManifestDigest}`) fail("prepare_authorization_missing");
-    const before = validatePreview({ identity: meta.identity, summary: await repo.preview() }, meta);
-    requireFreshPreview(before);
-    if (before.eligibleCount !== input.before?.eligibleCount || !sameProjection(before, input.before)) fail("audience_changed_pre_prepare");
-    await ensureQuota(before.eligibleCount);
-    const frozen = validatePreview({ identity: meta.identity, summary: await repo.prepare(before) }, meta);
+  const freeze = async (preview) => {
+    const frozen = validatePreview({ identity: meta.identity, summary: await repo.prepare(preview) }, meta);
     const after = await audit();
     requirePrepared(after);
     if (frozen.campaignId !== after.campaignId || frozen.campaignStatus !== "prepared" ||
         frozen.audienceFrozenAt !== after.audienceFrozenAt || frozen.preparedCount !== after.preparedCount ||
         frozen.eligibleCount !== after.deliveryCount || !sameProjection(frozen, after) ||
-        before.eligibleCount !== after.deliveryCount || !sameProjection(before, after)) fail("frozen_snapshot_mismatch");
-    return { invokedOnce: true };
-  }
-  if (input.action !== "send") fail("unknown_action");
-  const before = await audit();
-  requirePrepared(before);
-  if (!sameSnapshot(before, input.before ?? {}) ||
-      input.approval !== `SEND:${meta.campaignKey}:${before.campaignId}:${before.deliveryCount}`) fail("send_authorization_missing_or_snapshot_changed");
-  assertCapacity(policy, before.deliveryCount);
-  if (!provider || typeof render !== "function") fail("send_dependencies_unavailable");
-  const q = await ensureQuota(before.deliveryCount);
+        preview.eligibleCount !== after.deliveryCount || !sameProjection(preview, after) ||
+        v31 && (!sameAudience(preview, after) || !sameAudience(frozen, after))) fail("frozen_snapshot_mismatch");
+    return after;
+  };
+  const dispatch = input.action === "dispatch";
+  if (dispatch && !v31) fail("workflow_protocol_mismatch");
+  if ((dispatch || input.action === "send") &&
+      (typeof provider?.sendEmail !== "function" || typeof render !== "function")) fail("send_dependencies_unavailable");
+  let before, q;
+  if (dispatch || input.action === "prepare") {
+    if (!dispatch && input.approval !== `PREPARE:${meta.campaignKey}:${meta.identity.contentManifestDigest}`) fail("prepare_authorization_missing");
+    const scope = dispatch ? dispatchScope(meta, input.approval) : input.before;
+    const preview = validatePreview({ identity: meta.identity, summary: await repo.preview() }, meta, { diagnostic: dispatch });
+    if (dispatch && preview.campaignStatus === "not_created" && preview.eligibleCount === 0) {
+      return dispatchPreflightStop("dispatch_authorization_or_audience_changed");
+    }
+    requireFreshPreview(preview);
+    if (preview.eligibleCount !== scope?.eligibleCount || !sameProjection(preview, scope) ||
+        v31 && (!digestPattern.test(preview.audienceDigest ?? "") || !sameAudience(preview, scope))) {
+      if (dispatch) return dispatchPreflightStop("dispatch_authorization_or_audience_changed");
+      fail("audience_changed_pre_prepare");
+    }
+    if (!await gmailReady()) {
+      if (dispatch) return dispatchPreflightStop("gmail_review_missing");
+      fail("gmail_review_missing");
+    }
+    assertCapacity(policy, preview.eligibleCount);
+    q = await quota(preview.eligibleCount);
+    if (!quotaReady(q)) {
+      if (dispatch) return dispatchPreflightStop("resend_capacity_not_ready", q);
+      fail("resend_capacity_not_ready");
+    }
+    const quotaVerifiedAt = clock.now();
+    before = await freeze(preview);
+    if (!dispatch) return { invokedOnce: true };
+    // Neither refresh quotas nor resume a partial dispatch after prepare. A
+    // stale preflight is an audited stop; internal quota is also reserved in startSend.
+    const observedAt = Date.parse(input.evidence?.observedAt);
+    if (!(clock.now() - quotaVerifiedAt <= 60_000) ||
+        q.source === "operator_dashboard_attestation" &&
+          !(Date.now() - observedAt >= 0 && Date.now() - observedAt <= 5 * 60_000)) fail("dispatch_quota_expired_after_prepare_no_retry");
+  } else if (input.action === "send") {
+    before = await audit();
+    requirePrepared(before);
+    if (!sameSnapshot(before, input.before ?? {}) ||
+        v31 && (!digestPattern.test(before.audienceDigest ?? "") || !sameAudience(before, input.before ?? {})) ||
+        input.approval !== `SEND:${meta.campaignKey}:${before.campaignId}:${before.deliveryCount}`) fail("send_authorization_missing_or_snapshot_changed");
+    if (!await gmailReady()) fail("gmail_review_missing");
+    assertCapacity(policy, before.deliveryCount);
+    q = await quota(before.deliveryCount);
+    if (!quotaReady(q)) fail("resend_capacity_not_ready");
+  } else fail("unknown_action");
   const checkClock = (reserveMs) => {
     if (!Number.isFinite(clock.now()) || clock.now() + reserveMs > deadline) fail("send_budget_exhausted_no_retry");
   };
   checkClock(V3_TIMING.deliveryReserveMs + V3_TIMING.finalAuditReserveMs);
-  const started = validateAudit(await repo.startSend(before), meta);
+  const started = validateAudit(await repo.startSend(before, v31 ? budgetBufferFor(q) : null), meta);
   if (started.campaignStatus !== "sending" || !sameSnapshot(started, before) ||
+      v31 && !sameAudience(started, before) ||
       started.preparedCount !== before.deliveryCount || started.sendingCount ||
       started.acceptedCount || started.failedCount || started.unknownCount) fail("send_start_snapshot_mismatch");
 
@@ -135,9 +179,10 @@ export async function executeV3Campaign({ input, meta, repo, quota, provider, re
     variantCounts[claim.contentVariant]++;
   }
   const after = await audit();
-  if (!sameSnapshot(before, after) || variantCounts.national !== before.nationalCount ||
+  if (!sameSnapshot(before, after) || v31 && !sameAudience(before, after) || variantCounts.national !== before.nationalCount ||
       variantCounts.madrid !== before.madridCount || after.campaignStatus !== "completed" ||
       after.acceptedCount !== after.deliveryCount || after.preparedCount || after.sendingCount ||
       after.failedCount || after.unknownCount) fail("send_reconciliation_failed_no_retry");
-  return { invokedOnce: true };
+  return dispatch ? { invokedOnce: true, preparedOnce: true, sentOnce: true,
+    campaignId: before.campaignId, audienceFrozenAt: before.audienceFrozenAt, quota: q } : { invokedOnce: true };
 }

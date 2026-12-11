@@ -11,6 +11,7 @@ import {
 } from "@/components/disciplines/discipline-preview-model";
 import CompactAgendaSignup from "@/components/redesign-v2/newsletter/CompactAgendaSignup.client";
 import { eventAnalyticsParams } from "@/lib/analytics";
+import { RODADAS_2027_PATH, rodadas2027Published } from "@/lib/track-participation/activation.server";
 import {
   DISCIPLINE_DETAIL_PAGE_SIZE,
   disciplineDetailPageHref,
@@ -261,6 +262,9 @@ export default function DisciplineDetailPage(props: DisciplineDetailPageProps) {
             <nav aria-label="Calendarios de tandas en circuito" className={styles.trackdaysLinkList}>
               <Link href="/trackdays-espana-2026">Trackdays y tandas de coches 2026 <span aria-hidden="true">→</span></Link>
               <Link href="/rodadas-moto-2026">Rodadas y tandas de moto 2026 <span aria-hidden="true">→</span></Link>
+              {rodadas2027Published() && (
+                <Link href={RODADAS_2027_PATH}>Rodadas y tandas de moto 2027 <span aria-hidden="true">→</span></Link>
+              )}
             </nav>
           </aside>
         ) : null}

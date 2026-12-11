@@ -6,13 +6,16 @@ import { createV3Repository } from "./v3-repository.mjs";
 import { executeV3Campaign, parseV3Invocation } from "./v3-engine.mjs";
 import { operate } from "./core.mjs";
 import { renderV3Sql } from "./render-v3-sql.mjs";
+import { renderV31GuardSql } from "./render-v31-sql.mjs";
+import { V31, dispatchAuthorization } from "./v31-contract.mjs";
+import { inspectOperatorQuota } from "./v31-quota.mjs";
 import { evaluateQuota } from "../../lib/newsletter/resend-quota.mjs";
 import { NEWSLETTER_CAPACITY_V3 as capacityPolicy } from "../../lib/newsletter/capacity-policy.mjs";
 import { approval, args, edition, identity, liveFixtureEnv, meta, render, usage } from "./v3-fixtures.mjs";
 
 const migration = (name) => readFile(new URL(`../../database/migrations/${name}`, import.meta.url), "utf8");
 
-async function createDatabase(t) {
+async function createDatabase(t, v31 = false) {
   const db = new PGlite(); // in-memory only, with no host or connection string
   t.after(() => db.close());
   await db.exec(`
@@ -39,11 +42,220 @@ async function createDatabase(t) {
   // Use the real, unmodified campaign schemas, constraints, RPCs and claim logic.
   await db.exec(await migration("20260804120000_newsletter_manual_campaign_sender.sql"));
   await db.exec(await migration("20260810120000_newsletter_edition_02_personalization.sql"));
-  const sql = await renderV3Sql({ edition, identity, capacityPolicy });
+  if (v31) await db.exec(await renderV31GuardSql());
+  const sql = await renderV3Sql({ edition, identity, capacityPolicy, ...(v31 ? { workflowProtocol: V31 } : {}) });
   assert.doesNotMatch(sql, /@@|2026_12_03|edition_18/);
   await db.exec(sql);
   return db;
 }
+
+const v31Meta = { ...meta, workflowProtocol: V31 };
+const fallbackPolicy = { schema: "resend-v31-pro-guard-v1", overageDisabled: true,
+  providerMonthlyIncluded: 50_000, internalMonthlyMax: 12_000, sendsPerSecondMax: 2,
+  teamRatePerSecond: 10, legacyTestAllowance: 2, approvedAt: "2099-12-01T10:00:00Z" };
+const v31Env = { ...liveFixtureEnv, NEWSLETTER_V31_POLICY: JSON.stringify(fallbackPolicy),
+  NEWSLETTER_RESEND_API_KEY: "mock-credential-never-sent" };
+const rejectedResponse = () => Response.json({ name: "restricted_api_key" }, { status: 401 });
+
+test("V3.1 journal is private; Gmail proof, exact membership and budget fail closed", async (t) => {
+  const db = await createDatabase(t, true);
+  await seed(db, 3);
+  const calls = {};
+  const repo = createV3Repository(localClient(db, calls), edition, identity, V31);
+  const { rows } = await db.query(`
+    select has_schema_privilege('service_role','newsletter_operator_private','USAGE') as raw_usage,
+      has_function_privilege('anon','public.newsletter_operator_v31(text,text,text,text,integer)','EXECUTE') as anon,
+      has_function_privilege('authenticated','public.newsletter_operator_v31(text,text,text,text,integer)','EXECUTE') as authenticated,
+      has_function_privilege('service_role','public.newsletter_operator_v31(text,text,text,text,integer)','EXECUTE') as allowed
+  `);
+  assert.deepEqual(rows[0], { raw_usage: false, anon: false, authenticated: false, allowed: true });
+  const before = await repo.preview();
+  assert.match(before.audienceDigest, /^[a-f0-9]{64}$/);
+  await assert.rejects(repo.prepare(before), /no_retry/);
+  assert.match(calls.lastSqlError, /preflight gate failed/);
+  await repo.reserveTest(2);
+  assert.equal(await repo.budget(), 1);
+  await assert.rejects(repo.reserveTest(2), /no_retry/);
+  await assert.rejects(repo.approveGmail("no-receipt"), /no_retry/);
+  await repo.recordTest("fixture-receipt-99");
+  await assert.rejects(repo.approveGmail("wrong-receipt"), /no_retry/);
+  await repo.approveGmail("fixture-receipt-99");
+  assert.equal((await repo.gmailProof()).messageId, "fixture-receipt-99");
+  await db.exec("update public.newsletter_subscribers set email_normalized='changed@example.test' where email_normalized='member1@example.test'");
+  const changed = await repo.preview();
+  assert.equal(changed.eligibleCount, before.eligibleCount);
+  assert.equal(changed.nationalCount, before.nationalCount);
+  assert.notEqual(changed.audienceDigest, before.audienceDigest);
+  assert.notEqual(dispatchAuthorization(v31Meta, before), dispatchAuthorization(v31Meta, changed));
+  await assert.rejects(repo.prepare(before), /no_retry/);
+  assert.equal((await repo.preview()).campaignStatus, "not_created");
+  await repo.prepare(changed);
+  const frozen = await repo.audit();
+  assert.equal(frozen.audienceDigest, changed.audienceDigest);
+  await assert.rejects(repo.startSend(frozen, 11_980), /no_retry/);
+  assert.match(calls.lastSqlError, /budget exhausted/);
+  assert.equal((await repo.audit()).campaignStatus, "prepared");
+  await repo.startSend(frozen, 2);
+  assert.equal(await repo.budget(), 4);
+  await assert.rejects(repo.startSend(frozen, 2), /no_retry/);
+  await db.exec("update public.newsletter_subscribers set email_normalized='changed-' || email_normalized");
+  await assert.rejects(repo.claim(frozen.campaignId, "f".repeat(64)), /no_retry/);
+  assert.match(calls.lastSqlError, /approved recipient changed/);
+  assert.equal((await repo.audit()).sendingCount, 0);
+  assert.equal(await repo.budget(), 4);
+});
+
+for (const count of [466, 2000]) {
+  test(`V3.1 protected Gmail and single dispatch freeze, send and reconcile ${count}`, { timeout: 120_000 }, async (t) => {
+    const db = await createDatabase(t, true);
+    await seed(db, count);
+    const calls = {};
+    const repo = createV3Repository(localClient(db, calls), edition, identity, V31);
+    const addresses = new Set(), keys = new Set(), tokens = new Set();
+    const provider = { sendEmail(payload) {
+      assert.equal(payload.to.length, 1);
+      assert.equal(payload.cc, undefined);
+      assert.equal(payload.bcc, undefined);
+      assert.match(payload.to[0], /@example\.test$/);
+      assert.ok(!addresses.has(payload.to[0]));
+      assert.ok(!keys.has(payload.idempotencyKey));
+      const token = /newsletter\/unsubscribe\?token=([\w-]{43})/.exec(payload.html)?.[1];
+      assert.ok(token && !tokens.has(token));
+      addresses.add(payload.to[0]);
+      keys.add(payload.idempotencyKey);
+      tokens.add(token);
+      return { status: "accepted", providerMessageId: `mock-${addresses.size}` };
+    } };
+    let ms = 0, testCalls = 0, workerCalls = 0, quotaCalls = 0, assetsChecked = 0, linksChecked = 0;
+    const clock = { now: () => ms, sleep: async (value) => { ms += value; } };
+    const quota = (n) => {
+      quotaCalls++;
+      return inspectOperatorQuota({ meta: v31Meta, count: n, budget: repo.budget, env: v31Env, fetchImpl: rejectedResponse });
+    };
+    let inputApproval;
+    const adapter = {
+      meta: async () => v31Meta, quota: (_m, n) => quota(n),
+      preview: async () => ({ identity, summary: await repo.preview() }), audit: () => repo.audit(),
+      verifyLinks: async () => { linksChecked++; }, verifyAssets: async () => { assetsChecked++; },
+      test: async () => { testCalls++; return { status: "accepted", messageId: "mock-gmail-99" }; },
+      reserveTest: (_m, buffer) => repo.reserveTest(buffer), recordTest: (_m, id) => repo.recordTest(id),
+      approveGmail: (_m, id) => repo.approveGmail(id), gmailProof: () => repo.gmailProof(),
+      dispatch(_m, before) {
+        workerCalls++;
+        return executeV3Campaign({
+          input: parseV3Invocation(JSON.stringify({ ...args, action: "dispatch", before, meta: v31Meta, approval: inputApproval })),
+          meta: v31Meta, repo, quota, provider, render, env: v31Env, clock,
+        });
+      },
+    };
+    // Three mock gates: approved editorial identity (before issuing TEST),
+    // approved Gmail receipt, and one approval for the exact audience.
+    const testResult = await operate("test", adapter, { ...args, approval: `TEST:${identity.editionKey}:${identity.contentManifestDigest}` });
+    const gmail = await operate("approve-gmail", adapter, { ...args, approval: testResult.gmailApproval });
+    assert.ok(gmail.gmailApproved);
+    assert.ok(gmail.readyToDispatch);
+    inputApproval = gmail.dispatchAuthorization;
+    assert.equal(inputApproval, dispatchAuthorization(v31Meta, gmail.preview));
+    const previewCalls = calls.preview_newsletter_campaign_edition_99;
+    const result = await operate("dispatch", adapter, { ...args, approval: inputApproval });
+    assert.equal(result.dispatch.preparedOnce, true);
+    assert.equal(result.dispatch.sentOnce, true);
+    assert.equal(result.dispatch.campaignId, result.audit.campaignId);
+    assert.equal(result.audit.audienceDigest, gmail.preview.audienceDigest);
+    assert.equal(result.audit.deliveryCount, count);
+    assert.equal(result.audit.acceptedCount, count);
+    assert.equal(result.audit.campaignStatus, "completed");
+    assert.deepEqual([result.audit.nationalCount, result.audit.madridCount], [count - Math.floor(count / 10), Math.floor(count / 10)]);
+    assert.deepEqual([result.audit.preparedCount, result.audit.sendingCount, result.audit.failedCount, result.audit.unknownCount], [0, 0, 0, 0]);
+    assert.equal(result.dispatch.quota.QUOTA_REAL, "NOT_VERIFIED");
+    assert.equal(await repo.budget(), count + 1);
+    assert.equal(workerCalls, 1);
+    assert.equal(quotaCalls, 3); // one per gate, not separate checks for prepare and send
+    assert.equal(assetsChecked, 3);
+    assert.equal(linksChecked, 3);
+    assert.equal(calls.preview_newsletter_campaign_edition_99 - previewCalls, 1);
+    await assert.rejects(operate("dispatch", adapter, { ...args, approval: inputApproval }),
+      (error) => error.code === "dispatch_uncertain_no_retry" && error.audit?.campaignStatus === "completed");
+    assert.equal(calls.prepare_newsletter_campaign_edition_99, 1);
+    assert.equal(calls.start_send_newsletter_campaign_edition_99, 1);
+    assert.equal(calls.claim_newsletter_campaign_delivery_edition_99, count);
+    assert.equal(addresses.size, count);
+    assert.equal(testCalls, 1);
+  });
+}
+
+test("dispatch refuses changed membership and never continues past an uncertain prepare", async (t) => {
+  const db = await createDatabase(t, true);
+  await seed(db, 3);
+  const calls = {};
+  const repo = createV3Repository(localClient(db, calls), edition, identity, V31);
+  const execute = async ({ before, provider, quota, repository = repo, clock }) =>
+    executeV3Campaign({ input: parseV3Invocation(JSON.stringify({ ...args, action: "dispatch", before,
+      approval: dispatchAuthorization(v31Meta, before), meta: v31Meta })),
+    meta: v31Meta, repo: repository, quota, provider, render, env: v31Env, clock });
+  let sendCalls = 0;
+  const provider = { sendEmail() { sendCalls++; throw new Error("no_mail_expected"); } };
+  const quota = async (count) => evaluateQuota({ usage, count, source: "fixture" });
+  const before = await repo.preview();
+  assert.equal((await execute({ before, provider, quota })).reason, "gmail_review_missing");
+  await repo.reserveTest(null);
+  await repo.recordTest("mock-receipt");
+  await repo.approveGmail("mock-receipt");
+  const insufficient = await execute({ before, provider, quota: async () => ({ status: "blocked", reason: "included_quota_insufficient_no_overage" }) });
+  assert.equal(insufficient.status, "blocked_before_prepare");
+  assert.equal(insufficient.reason, "resend_capacity_not_ready");
+  await db.exec("update public.newsletter_subscribers set email_normalized='changed@example.test' where email_normalized='member1@example.test'");
+  const changed = await repo.preview();
+  assert.equal(changed.eligibleCount, before.eligibleCount);
+  assert.equal((await execute({ before, provider, quota })).reason, "dispatch_authorization_or_audience_changed");
+  assert.equal(calls.prepare_newsletter_campaign_edition_99, undefined);
+  const losePrepareResponse = { ...repo, async prepare(p) {
+    await repo.prepare(p);
+    throw new Error("mock_prepare_connection_lost");
+  } };
+  await assert.rejects(execute({ before: changed, provider, quota, repository: losePrepareResponse }), /mock_prepare_connection_lost/);
+  const audited = await repo.audit();
+  assert.equal(audited.campaignStatus, "prepared");
+  assert.equal(audited.preparedCount, 3);
+  assert.equal(audited.audienceDigest, changed.audienceDigest);
+  await assert.rejects(execute({ before: changed, provider, quota }), /campaign_not_fresh/);
+  assert.equal(calls.prepare_newsletter_campaign_edition_99, 1);
+  assert.equal(calls.start_send_newsletter_campaign_edition_99, undefined);
+  assert.equal(sendCalls, 0);
+});
+
+test("dispatch audits provider uncertainty and does not retry or continue the batch", async (t) => {
+  const db = await createDatabase(t, true);
+  await seed(db, 3);
+  const calls = {};
+  const repo = createV3Repository(localClient(db, calls), edition, identity, V31);
+  await repo.reserveTest(null);
+  await repo.recordTest("mock-receipt");
+  await repo.approveGmail("mock-receipt");
+  const before = await repo.preview();
+  const dispatchToken = dispatchAuthorization(v31Meta, before);
+  let sendCalls = 0, time = 0;
+  const adapter = {
+    meta: async () => v31Meta, audit: () => repo.audit(),
+    verifyLinks: async () => {}, verifyAssets: async () => {},
+    dispatch: (_meta, scope) => executeV3Campaign({
+      input: parseV3Invocation(JSON.stringify({ ...args, action: "dispatch", before: scope,
+        approval: dispatchToken, meta: v31Meta })),
+      meta: v31Meta, repo, render, env: v31Env,
+      quota: async (count) => evaluateQuota({ usage, count, source: "fixture" }),
+      provider: { sendEmail() { sendCalls++; throw new Error("mock_provider_connection_lost"); } },
+      clock: { now: () => time, sleep: async (ms) => { time += ms; } },
+    }),
+  };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await assert.rejects(operate("dispatch", adapter, { ...args, approval: dispatchToken }),
+      (error) => error.code === "dispatch_uncertain_no_retry" && error.audit?.unknownCount === 1 && error.audit?.preparedCount === 2);
+  }
+  assert.equal(calls.prepare_newsletter_campaign_edition_99, 1);
+  assert.equal(calls.start_send_newsletter_campaign_edition_99, 1);
+  assert.equal(calls.claim_newsletter_campaign_delivery_edition_99, 1);
+  assert.equal(sendCalls, 1);
+});
 
 async function seed(db, count) {
   await db.query(`

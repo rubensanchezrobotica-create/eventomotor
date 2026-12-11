@@ -9,23 +9,28 @@ import V2InteriorShell from "@/components/redesign-v2/site/V2InteriorShell";
 import v2 from "@/components/redesign-v2/zones/TerritoryDetailPage.module.css";
 import annual from "@/components/concentrations/MotorcycleConcentrationsLandingV2.module.css";
 import { buildRodadasCalendar, formatLabels, type AuditedRodada, type Query, type RodadaFormat } from "./model";
-import { trackLandingEnabled } from "@/lib/track-participation/activation.server";
+import { RODADAS_2027_PATH, rodadas2027Published, trackLandingEnabled } from "@/lib/track-participation/activation.server";
 import { loadTrackCatalog, motorcycleDisplayNames, motorcycleFormats } from "@/lib/track-participation/editorial.server";
 
 export const dynamic = "force-dynamic";
 
 const year = 2027;
-const pathname = "/rodadas-moto-2027";
+const pathname = RODADAS_2027_PATH;
 const site = "https://www.eventomotor.com";
 const title = "Rodadas de moto en España 2027";
 const description = "Encuentra rodadas, tandas y cursos de moto en circuito. Filtra por mes y circuito y consulta los requisitos en la ficha de cada jornada.";
 
-export const metadata: Metadata = {
-  title,
-  description,
-  robots: { index: false, follow: false },
-  alternates: { canonical: site + pathname },
-};
+export async function generateMetadata({ searchParams }: { searchParams: Promise<Query> }): Promise<Metadata> {
+  const query = await searchParams;
+  const published = rodadas2027Published();
+  const hasCatalogParams = ["q", "mes", "circuito", "organizador", "modalidad", "pagina"].some(key => query[key] !== undefined);
+  return {
+    title,
+    description,
+    robots: { index: published && !hasCatalogParams, follow: published },
+    alternates: { canonical: site + pathname },
+  };
+}
 
 function monthLabel(month: string) {
   const label = new Intl.DateTimeFormat("es-ES", { month: "long", timeZone: "UTC" })

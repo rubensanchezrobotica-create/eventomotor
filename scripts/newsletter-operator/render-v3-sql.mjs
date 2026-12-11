@@ -1,11 +1,16 @@
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { NEWSLETTER_CAPACITY_V3, resolveCapacityPolicy, validV3Date } from "../../lib/newsletter/capacity-policy.mjs";
+import { isV31 } from "./v31-contract.mjs";
+import { extendV31EditionSql } from "./render-v31-sql.mjs";
 
 const template = new URL("../../docs/newsletter/capacity-v3-rpcs.sql.template", import.meta.url);
 const digest = /^[a-f0-9]{64}$/;
 
-export async function renderV3Sql({ edition, identity, capacityPolicy }) {
+/**
+ * @param {{edition: number, identity: { editionKey: string, subject: string, htmlSha256: string, textSha256: string, contentManifestDigest: string }, capacityPolicy: { version: string, maxRecipients: number }, workflowProtocol?: "newsletter-v3.1"}} descriptor
+ */
+export async function renderV3Sql({ edition, identity, capacityPolicy, workflowProtocol }) {
   const capacity = resolveCapacityPolicy(edition, capacityPolicy);
   if (capacity !== NEWSLETTER_CAPACITY_V3 || !/^agenda_motor_20\d\d_\d\d_\d\d$/.test(identity?.editionKey ?? "") ||
       !validV3Date(identity.editionKey.slice("agenda_motor_".length).replaceAll("_", "-")) ||
@@ -30,7 +35,7 @@ export async function renderV3Sql({ edition, identity, capacityPolicy }) {
     return String(values[field]);
   });
   if (sql.includes("@@")) throw new Error("unbound_v3_sql_placeholder");
-  return sql;
+  return isV31(edition, workflowProtocol) ? extendV31EditionSql(sql, edition, identity.editionKey, identity.contentManifestDigest) : sql;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

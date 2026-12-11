@@ -2,6 +2,8 @@
 
 Este operador reutiliza el contenido **sellado de cada edición**. Ed01–Ed18 conservan sus runners y RPC. Desde Ed19, el runner común V3 conserva el contrato de identidad, consentimiento, claim y reconciliación. No programa envíos ni ejecuta acciones reales por sí solo.
 
+Para futuras ediciones, la [hoja semanal V3.1](operator-v31-weekly.md) describe la configuración opcional de cuota y el estado del flujo de tres aprobaciones. No se aplica a Ed19 ni a operaciones históricas.
+
 ## Estructura y límites
 
 - Código: `scripts/newsletter-operator/{operator.ps1,cli.mjs,http.mjs,edition-bridge.cjs,core.mjs}`.

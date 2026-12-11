@@ -7,7 +7,8 @@ import { open } from "node:fs/promises";
 import { GateError, operate } from "./core.mjs";
 import { withSafeGet } from "./http.mjs";
 import { FIRST_V3_EDITION, V3_TIMING } from "../../lib/newsletter/capacity-policy.mjs";
-import { inspectResendQuota } from "../../lib/newsletter/resend-quota.mjs";
+import { inspectOperatorQuota } from "./v31-quota.mjs";
+import { assertDispatchLock, editionRootMatches, isDispatchPreflightStop, isV31 } from "./v31-contract.mjs";
 import { runChildOnce } from "./runner-process.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -20,10 +21,13 @@ for (let i = 0; i < argv.length; i += 2) {
 for (const name of flags.keys()) if (!["--edition", "--date", "--worktree", "--approval", "--variant", "--quota-evidence"].includes(name)) throw new GateError("unknown_option");
 const edition = Number(flags.get("--edition"));
 const date = flags.get("--date");
-const worktree = resolve(flags.get("--worktree") || join(here, "..", "..", "..", `eventomotor-newsletter-edition-${String(edition).padStart(2, "0")}`));
+const suffix = String(edition).padStart(2, "0");
+const attached = process.env.USERPROFILE && join(process.env.USERPROFILE, ".codex", "worktrees", `newsletter-edition-${suffix}`, "eventomotor");
+const worktree = resolve(flags.get("--worktree") || (attached && existsSync(attached) ? attached :
+  join(process.env.USERPROFILE || join(here, "..", "..", "..", ".."), "proyectos", `eventomotor-newsletter-edition-${suffix}`)));
 if (!Number.isInteger(edition) || edition < 1 || edition > 99 ||
     !/^20\d\d-\d\d-\d\d$/.test(date || "") ||
-    !worktree.endsWith(`eventomotor-newsletter-edition-${String(edition).padStart(2, "0")}`) ||
+    !editionRootMatches(worktree, edition) ||
     !existsSync(join(worktree, "lib", "newsletter", `edition-${edition}-campaign.ts`))) throw new GateError("edition_worktree_invalid");
 const branch = spawnSync("git", ["-C", worktree, "branch", "--show-current"], { encoding: "utf8", windowsHide: true });
 if (branch.status !== 0 || branch.stdout.trim() !== `codex/newsletter-edition-${String(edition).padStart(2, "0")}`) throw new GateError("edition_branch_invalid");
@@ -59,14 +63,15 @@ async function runV3(action, meta, before) {
   const answer = child(join(here, "v3-entry.cjs"), [], {
     NEWSLETTER_MODE: "live", NEWSLETTER_MAIL_TRANSPORT: "resend", NEWSLETTER_PUBLIC_LAUNCH_ENABLED: "public-newsletter-live",
     [`NEWSLETTER_EDITION_${edition}_CAMPAIGN_ARMED`]: meta.campaignArm,
-  }, { input, timeout: action === "send" ? V3_TIMING.hardTimeoutMs : 120_000 });
+  }, { input, timeout: action === "send" || action === "dispatch" ? V3_TIMING.hardTimeoutMs : 120_000 });
   let result;
   try { result = JSON.parse(answer); } catch { throw new GateError("v3_runner_result_uncertain_no_retry"); }
+  if (action === "dispatch" && isDispatchPreflightStop(result)) return result;
   if (result?.invokedOnce !== true) throw new GateError("v3_runner_result_uncertain_no_retry");
   return result;
 }
-function bridge(command) {
-  const out = child(join(here, "edition-bridge.cjs"), [String(edition), command], {},
+function bridge(command, ...args) {
+  const out = child(join(here, "edition-bridge.cjs"), [String(edition), command, ...args], {},
     edition >= FIRST_V3_EDITION ? { timeout: 60_000 } : undefined);
   try { return JSON.parse(out); } catch { throw new GateError("edition_bridge_output_invalid"); }
 }
@@ -84,11 +89,12 @@ const adapter = {
     let quotaEvidence;
     try { quotaEvidence = await getEvidence(); }
     catch { return { status: "blocked", reason: "dashboard_evidence_unreadable" }; }
-    return inspectResendQuota({
-      count, campaignKey: meta.campaignKey,
-      apiKey: process.env.NEWSLETTER_RESEND_API_KEY, evidence: quotaEvidence,
-    });
+    return inspectOperatorQuota({ meta, count, evidence: quotaEvidence, env: process.env, budget: () => bridge("budget") });
   },
+  gmailProof: () => bridge("proof"),
+  reserveTest: (_meta, buffer) => bridge("reserve-test", buffer === null ? "none" : String(buffer)),
+  recordTest: (_meta, messageId) => bridge("record-test", messageId),
+  approveGmail: (_meta, messageId) => bridge("approve-gmail", messageId),
   preview: () => {
     if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) throw new GateError("supabase_credential_unavailable");
     return bridge("preview");
@@ -122,6 +128,7 @@ const adapter = {
   async test(meta) {
     if (!process.env.NEWSLETTER_RESEND_API_KEY) throw new GateError("resend_credential_unavailable");
     const variant = flags.get("--variant") || "madrid";
+    if (isV31(edition, meta.workflowProtocol) && variant !== "madrid") throw new GateError("variant_not_allowed");
     const output = child(join(worktree, "scripts", `send-newsletter-edition-${edition}-test.ts`), [
       "--to", meta.testRecipient, "--variant", variant, "--send",
       "--confirm-to", meta.testRecipient, "--confirm-phrase", meta.testConfirm,
@@ -146,6 +153,12 @@ const adapter = {
       [`NEWSLETTER_EDITION_${edition}_CAMPAIGN_ARMED`]: meta.campaignArm,
     });
     return { invokedOnce: true };
+  },
+  async dispatch(meta, before) {
+    if (!isV31(edition, meta.workflowProtocol)) throw new GateError("workflow_protocol_mismatch");
+    if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY || !process.env.NEWSLETTER_RESEND_API_KEY) throw new GateError("production_credential_unavailable");
+    assertDispatchLock(meta.campaignKey, process.env);
+    return runV3("dispatch", meta, before);
   },
   async send(meta, audit) {
     if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY || !process.env.NEWSLETTER_RESEND_API_KEY) throw new GateError("production_credential_unavailable");
