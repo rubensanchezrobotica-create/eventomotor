@@ -2,28 +2,34 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import EventCard from "@/components/redesign-v2/EventCard";
-import { assignV2HomeEventImages } from "@/components/redesign-v2/discipline-fallback-resolver";
+import { assignV2TrackParticipationImages } from "@/components/redesign-v2/track-participation-images";
 import { projectPreviewEvent } from "@/components/redesign-v2/redesign-v2-model";
 import { redesignV2DisplayPilot } from "@/components/redesign-v2/redesign-v2-fonts";
 import V2InteriorShell from "@/components/redesign-v2/site/V2InteriorShell";
 import v2 from "@/components/redesign-v2/zones/TerritoryDetailPage.module.css";
 import annual from "@/components/concentrations/MotorcycleConcentrationsLandingV2.module.css";
 import { buildTrackdaysCalendar, type Params, type Trackday } from "./model";
-import { trackLandingEnabled } from "@/lib/track-participation/activation.server";
+import { TRACKDAYS_2027_PATH, trackdays2027Published, trackLandingEnabled } from "@/lib/track-participation/activation.server";
 import { loadTrackCatalog } from "@/lib/track-participation/editorial.server";
 
 export const dynamic = "force-dynamic";
 
 const year = 2027;
-const pathname = "/trackdays-espana-2027";
+const pathname = TRACKDAYS_2027_PATH;
 const title = "Trackdays y tandas de coches en España 2027";
 const description = "Encuentra jornadas para rodar con tu coche en circuito. Consulta fechas, trazados y condiciones de inscripción de cada organizador.";
-export const metadata: Metadata = {
-  title,
-  description,
-  robots: { index: false, follow: false },
-  alternates: { canonical: "https://www.eventomotor.com" + pathname },
-};
+
+export async function generateMetadata({ searchParams }: { searchParams: Promise<Params> }): Promise<Metadata> {
+  const query = await searchParams;
+  const published = trackdays2027Published();
+  const hasCatalogParams = ["q", "mes", "circuito", "pagina"].some(key => query[key] !== undefined);
+  return {
+    title,
+    description,
+    robots: { index: published && !hasCatalogParams, follow: published },
+    alternates: { canonical: "https://www.eventomotor.com" + pathname },
+  };
+}
 
 const nameOfMonth = (month: string) => {
   const label = new Intl.DateTimeFormat("es-ES", { month: "long", timeZone: "UTC" })
@@ -42,17 +48,17 @@ export default async function TrackdaysPage({ searchParams }: { searchParams: Pr
   }));
   const calendar = buildTrackdaysCalendar(events, year, now, await searchParams);
   const { query } = calendar;
-  function pageHref(page: number) {
-    const params = new URLSearchParams({ pagina: String(page) });
-    if (query.text) params.set("q", query.text);
-    if (query.month) params.set("mes", query.month);
-    if (query.circuit) params.set("circuito", query.circuit);
-    return pathname + "?" + params.toString() + "#eventos";
+  function calendarHref({ text, month, circuit }: typeof query, page = 1) {
+    const params = new URLSearchParams();
+    if (text) params.set("q", text);
+    if (month) params.set("mes", month);
+    if (circuit) params.set("circuito", circuit);
+    if (page > 1) params.set("pagina", String(page));
+    return pathname + (params.size ? "?" + params.toString() : "") + "#eventos";
   }
 
   const previews = calendar.displayed.map(projectPreviewEvent);
-  const assignedImages = assignV2HomeEventImages(previews);
-  const imageById = new Map(previews.map((event, index) => [event.id, assignedImages[index]]));
+  const assignedImages = assignV2TrackParticipationImages(calendar.filtered, "car");
   const structured = {
     "@context": "https://schema.org",
     "@type": "ItemList",
@@ -89,7 +95,7 @@ export default async function TrackdaysPage({ searchParams }: { searchParams: Pr
               </dl>
               <nav className={annual.monthLinks} aria-label="Trackdays por mes">
                 {calendar.months.map((month) => (
-                  <Link key={month} href={pathname + "?mes=" + month + "#eventos"} aria-current={query.month === month ? "page" : undefined}>
+                  <Link key={month} href={calendarHref({ ...query, month })} aria-current={query.month === month ? "page" : undefined}>
                     {nameOfMonth(month)} <span>{calendar.upcoming.filter(event => event.start.slice(5, 7) === month).length}</span>
                   </Link>
                 ))}
@@ -104,7 +110,8 @@ export default async function TrackdaysPage({ searchParams }: { searchParams: Pr
                 <p>{calendar.filtered.length} {calendar.filtered.length === 1 ? "convocatoria" : "convocatorias"}</p>
               </header>
               <div className={v2.filters}>
-                <form action={pathname + "#eventos"} method="get" className={annual.filterForm + " " + annual.filterFormCompact}>
+                <form action={pathname + "#eventos"} method="get" className={annual.filterForm + " " + annual.filterFormCompact}
+                  key={JSON.stringify([query, calendar.page])}>
                   <label className={v2.filterField + " " + annual.searchField}><span id="trackdays-search-label">Buscar</span>
                     <input aria-labelledby="trackdays-search-label" type="search" name="q" defaultValue={query.text} placeholder="Evento, circuito o localidad" />
                   </label>
@@ -129,8 +136,8 @@ export default async function TrackdaysPage({ searchParams }: { searchParams: Pr
               <div className={v2.resultsLanding}>
                 {calendar.filtered.length > 0 ? (
                   <div className={v2.eventGrid}>
-                    {calendar.displayed.map((event) => (
-                      <EventCard key={event.id} event={projectPreviewEvent(event)} nowIso={now.toISOString()} resolvedImage={imageById.get(event.id)} />
+                    {previews.map((event) => (
+                      <EventCard key={event.id} event={event} nowIso={now.toISOString()} resolvedImage={assignedImages.get(event.id)} />
                     ))}
                   </div>
                 ) : <div className={v2.emptyState} role="status"><h3>No hay coincidencias</h3><p>Prueba otro mes, circuito o búsqueda.</p></div>}
@@ -139,9 +146,9 @@ export default async function TrackdaysPage({ searchParams }: { searchParams: Pr
           </section>
           {calendar.totalPages > 1 && (
             <nav aria-label="Páginas de resultados" className={v2.shell + " " + annual.monthLinks}>
-              {calendar.page > 1 && <Link href={pageHref(calendar.page - 1)}>Anterior</Link>}
+              {calendar.page > 1 && <Link href={calendarHref(query, calendar.page - 1)}>Anterior</Link>}
               <span>Página {calendar.page} de {calendar.totalPages}</span>
-              {calendar.page < calendar.totalPages && <Link href={pageHref(calendar.page + 1)}>Siguiente</Link>}
+              {calendar.page < calendar.totalPages && <Link href={calendarHref(query, calendar.page + 1)}>Siguiente</Link>}
             </nav>
           )}
           {calendar.archive.length > 0 && (

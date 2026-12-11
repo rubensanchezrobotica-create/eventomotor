@@ -14,7 +14,7 @@ import {
 import type { EventRow } from "@/lib/supabase";
 import { listPublicStories } from "@/lib/stories/story-public.server";
 import { buildStoriesSitemap } from "@/lib/stories/story-public-seo";
-import { RODADAS_2027_PATH, rodadas2027Published } from "@/lib/track-participation/activation.server";
+import { RODADAS_2027_PATH, TRACKDAYS_2027_PATH, rodadas2027Published, trackdays2027Published } from "@/lib/track-participation/activation.server";
 
 type ChangeFrequency = MetadataRoute.Sitemap[number]["changeFrequency"];
 type SitemapEvent = Pick<EventRow, "slug" | "start_date" | "created_at" | "updated_at" | "visible" | "event_status">;
@@ -95,6 +95,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     sitemapEntry("/zonas", now, "weekly", 0.8),
     sitemapEntry("/historias", now, "weekly", 0.6),
     ...(rodadas2027Published() ? [sitemapEntry(RODADAS_2027_PATH, now, "daily", 0.85)] : []),
+    ...(trackdays2027Published() ? [sitemapEntry(TRACKDAYS_2027_PATH, now, "daily", 0.85)] : []),
     ...(publicNewsletter.enabled && !canaryNewsletter.enabled
       ? [sitemapEntry("/newsletter", now, "weekly", 0.6)]
       : []),
