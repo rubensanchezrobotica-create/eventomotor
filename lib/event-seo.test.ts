@@ -215,6 +215,60 @@ const JARAMA_CLASSIFICATION_CASES: Array<{
   },
 ];
 
+for (const fixture of [
+  {
+    slug: "retromovil-madrid-2026-12-11",
+    rawTitle: "Retromóvil Madrid 2026",
+    start: "2026-12-11",
+    end: "2026-12-13",
+    seoTitle: "Retromóvil Madrid 2026: horarios, entradas y programa | EventoMotor",
+    description:
+      "Del 11 al 13 de diciembre en IFEMA Madrid. Consulta horarios, entradas, exposiciones de coches clásicos, actividades y programa del salón.",
+  },
+  {
+    slug: "pinguinos-2027-01-13",
+    rawTitle: "Pingüinos 2027",
+    start: "2027-01-13",
+    end: "2027-01-17",
+    seoTitle: "Pingüinos 2027: fechas e inscripciones en Valladolid | EventoMotor",
+    description:
+      "Concentración motera Pingüinos del 13 al 17 de enero de 2027. Consulta cómo inscribirte, qué incluye el pack y la información de acampada.",
+  },
+]) {
+  test(`${fixture.rawTitle} usa el snippet aprobado y conserva su identidad`, () => {
+    const event = eventFixture({
+      slug: fixture.slug,
+      title: fixture.rawTitle,
+      start: fixture.start,
+      end: fixture.end,
+    });
+    const canonical = `${SITE_URL}/evento/${fixture.slug}`;
+    const description = buildMetadataDescription(event);
+    const metadata = buildEventMetadata(event, SITE_URL, fixture.slug, {
+      title: buildEventSeoTitle(event),
+      description,
+    });
+    const jsonLd = buildEventJsonLd(event, canonical, IMAGE, description);
+    const breadcrumbs = buildEventBreadcrumbJsonLd(event, canonical, SITE_URL);
+
+    assert.equal(getEventSeoOverride(fixture.slug)?.faqItems, undefined);
+    assert.equal(absoluteTitle(metadata), fixture.seoTitle);
+    assert.equal(absoluteTitle(metadata).split(SITE_NAME).length - 1, 1);
+    assert.equal(metadata.description, fixture.description);
+    assert.equal(metadata.openGraph?.title, fixture.seoTitle);
+    assert.equal(metadata.openGraph?.description, fixture.description);
+    assert.equal(metadata.twitter?.title, fixture.seoTitle);
+    assert.equal(metadata.twitter?.description, fixture.description);
+    assert.equal(metadata.alternates?.canonical, canonical);
+    assert.equal(jsonLd.name, fixture.rawTitle);
+    assert.equal(jsonLd.description, fixture.description);
+    assert.equal(jsonLd.startDate, fixture.start);
+    assert.equal(jsonLd.endDate, fixture.end);
+    assert.equal(jsonLd.url, canonical);
+    assert.equal(breadcrumbs.itemListElement.at(-1)?.name, fixture.rawTitle);
+  });
+}
+
 test("La Bañeza usa el title editorial con una sola aparición de EventoMotor", () => {
   const metadata = buildEventMetadata(eventFixture(), SITE_URL, LA_BANEZA_EVENT_SLUG, {
     title: OFFICIAL_TITLE,

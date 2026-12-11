@@ -12,6 +12,16 @@ export type EventSeoOverride = {
 export const LA_BANEZA_EVENT_SLUG = "lxv-gran-premio-la-baneza-2026-08-07";
 
 const EVENT_SEO_OVERRIDES = {
+  "retromovil-madrid-2026-12-11": {
+    seoTitle: "Retromóvil Madrid 2026: horarios, entradas y programa",
+    seoDescription:
+      "Del 11 al 13 de diciembre en IFEMA Madrid. Consulta horarios, entradas, exposiciones de coches clásicos, actividades y programa del salón.",
+  },
+  "pinguinos-2027-01-13": {
+    seoTitle: "Pingüinos 2027: fechas e inscripciones en Valladolid",
+    seoDescription:
+      "Concentración motera Pingüinos del 13 al 17 de enero de 2027. Consulta cómo inscribirte, qué incluye el pack y la información de acampada.",
+  },
   "feria-del-automovil-valencia-2026-12-04": {
     seoTitle: "Feria del Automóvil Valencia 2026: horarios y entradas",
     seoDescription:
