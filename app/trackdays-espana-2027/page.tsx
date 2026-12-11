@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import EventCard from "@/components/redesign-v2/EventCard";
-import { assignV2HomeEventImages } from "@/components/redesign-v2/discipline-fallback-resolver";
+import { assignV2TrackParticipationImages } from "@/components/redesign-v2/track-participation-images";
 import { projectPreviewEvent } from "@/components/redesign-v2/redesign-v2-model";
 import { redesignV2DisplayPilot } from "@/components/redesign-v2/redesign-v2-fonts";
 import V2InteriorShell from "@/components/redesign-v2/site/V2InteriorShell";
@@ -51,8 +51,7 @@ export default async function TrackdaysPage({ searchParams }: { searchParams: Pr
   }
 
   const previews = calendar.displayed.map(projectPreviewEvent);
-  const assignedImages = assignV2HomeEventImages(previews);
-  const imageById = new Map(previews.map((event, index) => [event.id, assignedImages[index]]));
+  const assignedImages = assignV2TrackParticipationImages(calendar.filtered, "car");
   const structured = {
     "@context": "https://schema.org",
     "@type": "ItemList",
@@ -129,8 +128,8 @@ export default async function TrackdaysPage({ searchParams }: { searchParams: Pr
               <div className={v2.resultsLanding}>
                 {calendar.filtered.length > 0 ? (
                   <div className={v2.eventGrid}>
-                    {calendar.displayed.map((event) => (
-                      <EventCard key={event.id} event={projectPreviewEvent(event)} nowIso={now.toISOString()} resolvedImage={imageById.get(event.id)} />
+                    {previews.map((event) => (
+                      <EventCard key={event.id} event={event} nowIso={now.toISOString()} resolvedImage={assignedImages.get(event.id)} />
                     ))}
                   </div>
                 ) : <div className={v2.emptyState} role="status"><h3>No hay coincidencias</h3><p>Prueba otro mes, circuito o búsqueda.</p></div>}

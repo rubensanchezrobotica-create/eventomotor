@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import EventCard from "@/components/redesign-v2/EventCard";
-import { assignV2HomeEventImages } from "@/components/redesign-v2/discipline-fallback-resolver";
+import { assignV2TrackParticipationImages } from "@/components/redesign-v2/track-participation-images";
 import { projectPreviewEvent } from "@/components/redesign-v2/redesign-v2-model";
 import { redesignV2DisplayPilot } from "@/components/redesign-v2/redesign-v2-fonts";
 import V2InteriorShell from "@/components/redesign-v2/site/V2InteriorShell";
@@ -80,7 +80,7 @@ export default async function RodadasMoto2027Page({ searchParams }: { searchPara
   const calendar = buildRodadasCalendar(events, year, now, await searchParams);
   const { query } = calendar;
   const previews = calendar.displayed.map(projectPreviewEvent);
-  const assignedImages = assignV2HomeEventImages(previews);
+  const assignedImages = assignV2TrackParticipationImages(calendar.filtered, "motorcycle");
   const itemList = {
     "@context": "https://schema.org",
     "@type": "ItemList",
@@ -151,7 +151,7 @@ export default async function RodadasMoto2027Page({ searchParams }: { searchPara
                 {calendar.displayed.length ? (
                   <div className={v2.eventGrid}>
                     {previews.map((event, index) => (
-                      <EventCard key={event.id} event={event} nowIso={now.toISOString()} resolvedImage={assignedImages[index]}
+                      <EventCard key={event.id} event={event} nowIso={now.toISOString()} resolvedImage={assignedImages.get(event.id)}
                         commercialLabel={<span>{formatLabel(calendar.displayed[index].format)} · {calendar.displayed[index].operator}</span>} />
                     ))}
                   </div>

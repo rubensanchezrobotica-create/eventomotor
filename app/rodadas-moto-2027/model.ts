@@ -79,5 +79,5 @@ export function buildRodadasCalendar(events: AuditedRodada[], year: number, now:
   const rawPage = value(params, "pagina");
   const page = /^\d{1,5}$/.test(rawPage) ? Math.min(totalPages, Math.max(1, Number(rawPage))) : 1;
   return { upcoming, archive, months, circuits, operators, formats, query,
-    filteredCount: filtered.length, displayed: filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), page, totalPages };
+    filtered, filteredCount: filtered.length, displayed: filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), page, totalPages };
 }
