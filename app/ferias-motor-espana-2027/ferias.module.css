@@ -1,0 +1,69 @@
+.filterForm.filterForm {
+  grid-template-columns: minmax(0, 1.65fr) repeat(5, minmax(0, 1fr)) auto;
+}
+
+.cardInfo {
+  margin-bottom: 8px;
+  color: #a6afb9;
+  font-size: 0.79rem;
+  overflow-wrap: anywhere;
+}
+
+.dateLabel {
+  border: 1px solid #46535e;
+  border-radius: 4px;
+  padding: 3px 8px;
+  color: #e2e8ee;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.dateLabel[data-state="tentative"] {
+  border-color: #77542b;
+  background: #2b2117;
+  color: #ffce90;
+}
+
+.additionalWindow {
+  position: relative;
+  z-index: 4;
+  align-self: flex-start;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  margin-bottom: 8px;
+  padding: 6px 0;
+  color: #ffb174;
+  font-size: 0.79rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.additionalWindow:focus-visible,
+.additionalWindow:hover {
+  color: #fff;
+}
+
+.pagination {
+  justify-content: center;
+  align-items: center;
+  margin-top: 20px;
+}
+
+@media (max-width: 1230px) {
+  .filterForm.filterForm {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1000px) {
+  .filterForm.filterForm {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 700px) {
+  .filterForm.filterForm {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -3,6 +3,7 @@ import { isIndexableFutureEvent, todayAtMidnight, validDate } from "@/lib/event-
 import { getVisibleEvents } from "@/lib/public-events";
 import { SITE_URL } from "@/lib/seo";
 import { OPPORTUNITY_PAGES } from "@/lib/opportunity-pages";
+import { FERIAS_2027_PATH, ferias2027Published } from "@/lib/ferias-2027";
 import { RALLYES_2027_PATH, rallyes2027Published } from "@/lib/rallyes-2027";
 import { SEO_DISCIPLINES, SEO_ZONES } from "@/lib/seo-taxonomy";
 import { createSupabaseServerClient } from "@/lib/supabase";
@@ -98,6 +99,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...(rodadas2027Published() ? [sitemapEntry(RODADAS_2027_PATH, now, "daily", 0.85)] : []),
     ...(trackdays2027Published() ? [sitemapEntry(TRACKDAYS_2027_PATH, now, "daily", 0.85)] : []),
     ...(rallyes2027Published() ? [sitemapEntry(RALLYES_2027_PATH, now, "daily", 0.85)] : []),
+    ...(ferias2027Published() ? [sitemapEntry(FERIAS_2027_PATH, now, "daily", 0.85)] : []),
     ...(publicNewsletter.enabled && !canaryNewsletter.enabled
       ? [sitemapEntry("/newsletter", now, "weekly", 0.6)]
       : []),

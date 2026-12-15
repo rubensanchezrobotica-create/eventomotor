@@ -12,6 +12,7 @@ import {
 import CompactAgendaSignup from "@/components/redesign-v2/newsletter/CompactAgendaSignup.client";
 import { eventAnalyticsParams } from "@/lib/analytics";
 import { RODADAS_2027_PATH, TRACKDAYS_2027_PATH, rodadas2027Published, trackdays2027Published } from "@/lib/track-participation/activation.server";
+import { FERIAS_2027_PATH, ferias2027Published } from "@/lib/ferias-2027";
 import { RALLYES_2027_PATH, rallyes2027Published } from "@/lib/rallyes-2027";
 import {
   DISCIPLINE_DETAIL_PAGE_SIZE,
@@ -281,6 +282,17 @@ export default function DisciplineDetailPage(props: DisciplineDetailPageProps) {
             </div>
             <nav aria-label="Calendario de rallyes 2027" className={styles.trackdaysLinkList}>
               <Link href={RALLYES_2027_PATH}>Ver calendario 2027 <span aria-hidden="true">→</span></Link>
+            </nav>
+          </aside>
+        ) : null}
+
+        {routeContext === "public" && model.definition.slug === "ferias" && ferias2027Published() ? (
+          <aside aria-labelledby="ferias-2027-title" className={styles.trackdaysLinks}>
+            <div>
+              <h3 id="ferias-2027-title">Ferias del motor en España 2027</h3>
+            </div>
+            <nav aria-label="Calendario de ferias 2027" className={styles.trackdaysLinkList}>
+              <Link href={FERIAS_2027_PATH}>Ver calendario de ferias 2027 <span aria-hidden="true">→</span></Link>
             </nav>
           </aside>
         ) : null}
