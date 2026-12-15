@@ -86,28 +86,24 @@ export default async function TrackdaysPage({ searchParams }: { searchParams: Pr
           <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structured).replace(/</g, "\\u003c") }} />
         )}
         <div className={v2.page}>
-          <section aria-label="Resumen y meses del calendario" className={annual.overview}>
-            <div className={v2.shell}>
-              <dl className={annual.metrics}>
-                <div><dt>Próximas</dt><dd>{calendar.upcoming.length}</dd></div>
-                <div><dt>Circuitos</dt><dd>{calendar.circuits.length}</dd></div>
-                <div><dt>Provincias</dt><dd>{calendar.provinces.length}</dd></div>
-              </dl>
-              <nav className={annual.monthLinks} aria-label="Trackdays por mes">
-                {calendar.months.map((month) => (
-                  <Link key={month} href={calendarHref({ ...query, month })} aria-current={query.month === month ? "page" : undefined}>
-                    {nameOfMonth(month)} <span>{calendar.upcoming.filter(event => event.start.slice(5, 7) === month).length}</span>
-                  </Link>
-                ))}
-              </nav>
-            </div>
-          </section>
-          <section aria-labelledby="trackdays-results" className={v2.results} id="eventos">
+          {calendar.months.length > 0 && (
+            <section aria-label="Meses del calendario" className={annual.overview}>
+              <div className={v2.shell}>
+                <nav className={annual.monthLinks} aria-label="Trackdays por mes">
+                  {calendar.months.map((month) => (
+                    <Link key={month} href={calendarHref({ ...query, month })} aria-current={query.month === month ? "page" : undefined}>
+                      {nameOfMonth(month)} <span>{calendar.upcoming.filter(event => event.start.slice(5, 7) === month).length}</span>
+                    </Link>
+                  ))}
+                </nav>
+              </div>
+            </section>
+          )}
+          <section aria-labelledby="trackdays-results" className={`${v2.results} ${annual.annualResults}`} id="eventos">
             <div className={v2.shell}>
               <header className={v2.resultsHeader}>
                 <span className={v2.kicker}>Calendario {year}</span>
                 <h2 id="trackdays-results">Próximas tandas</h2>
-                <p>{calendar.filtered.length} {calendar.filtered.length === 1 ? "convocatoria" : "convocatorias"}</p>
               </header>
               <div className={v2.filters}>
                 <form action={pathname + "#eventos"} method="get" className={annual.filterForm + " " + annual.filterFormCompact}
@@ -134,6 +130,7 @@ export default async function TrackdaysPage({ searchParams }: { searchParams: Pr
                 </form>
               </div>
               <div className={v2.resultsLanding}>
+                <p className={annual.resultCount}>{calendar.filtered.length} {calendar.filtered.length === 1 ? "convocatoria" : "convocatorias"}</p>
                 {calendar.filtered.length > 0 ? (
                   <div className={v2.eventGrid}>
                     {previews.map((event) => (

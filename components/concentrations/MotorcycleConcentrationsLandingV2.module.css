@@ -7,41 +7,20 @@
 }
 
 .overview {
-  padding: 28px 0 34px;
+  padding-block: 16px;
   border-bottom: 1px solid #252c34;
   background: #0c1117;
 }
 
-.metrics {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin: 0 0 32px;
+section.annualResults {
+  padding-top: clamp(20px, 3vw, 36px);
 }
 
-.metrics > div {
-  min-width: 0;
-  padding: 16px 18px;
-  border: 1px solid #29313b;
-  border-radius: 9px;
-  background: #111820;
-}
-
-.metrics dt {
-  color: #a6afb9;
-  font-size: 0.72rem;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.metrics dd {
-  margin: 5px 0 0;
-  color: #f7f7f4;
-  font-family: var(--font-v2-display-pilot), "Arial Narrow", Arial, sans-serif;
-  font-size: clamp(1.7rem, 3vw, 2.35rem);
-  font-weight: 900;
-  line-height: 1;
+.resultCount {
+  margin: 0 0 12px;
+  color: #9fa6af;
+  font-size: 0.875rem;
+  line-height: 1.5;
 }
 
 .monthRow {
@@ -80,6 +59,14 @@
   flex-wrap: wrap;
   gap: 9px;
   margin-top: 22px;
+}
+
+.overview .monthLinks {
+  margin-top: 0;
+}
+
+.overview .monthRow + .monthLinks {
+  margin-top: 12px;
 }
 
 .monthLinks a {
@@ -242,21 +229,7 @@
   }
 
   .overview {
-    padding: 22px 0 28px;
-  }
-
-  .metrics {
-    gap: 7px;
-    margin-bottom: 28px;
-  }
-
-  .metrics > div {
-    padding: 12px 9px;
-  }
-
-  .metrics dt {
-    font-size: 0.62rem;
-    line-height: 1.25;
+    padding-block: 12px;
   }
 
   .monthRow {

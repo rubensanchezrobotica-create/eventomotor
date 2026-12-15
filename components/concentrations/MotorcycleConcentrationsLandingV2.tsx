@@ -61,7 +61,6 @@ export default function MotorcycleConcentrationsLandingV2({
   const analyticsSource = `concentraciones_moteras_${model.year}`;
   const hasFilters = Boolean(query.month || query.province || query.query || query.when !== "upcoming");
   const archiveEvents = query.archiveAll ? model.pastEvents : model.pastEvents.slice(0, 12);
-  const leadingMonth = model.monthCounts[0];
   const hasWeekendEvents = model.weekendEvents.length > 0;
   const hasNextThirtyDaysEvents = model.nextThirtyDaysEvents.length > 0;
   const showWhenFilter = hasWeekendEvents || hasNextThirtyDaysEvents;
@@ -77,46 +76,42 @@ export default function MotorcycleConcentrationsLandingV2({
     <div className={`${v2.page} ${styles.page}`} data-listing={`concentraciones-moteras-${model.year}`} data-motorcycle-concentrations data-v2-motorcycle-concentrations>
       <MotorcycleConcentrationsAnalytics year={model.year} />
 
-      <section aria-label="Resumen y meses del calendario" className={styles.overview}>
-        <div className={v2.shell}>
-          <dl aria-label="Resumen del calendario" className={styles.metrics}>
-            <div><dt>Próximas</dt><dd>{model.upcomingTotal}</dd></div>
-            <div><dt>Provincias</dt><dd>{model.provinceCounts.length}</dd></div>
-            <div><dt>{leadingMonth?.label ?? "Meses"}</dt><dd>{leadingMonth?.count ?? 0}</dd></div>
-          </dl>
-          <div className={styles.monthRow}>
-            <div>
-              <span className={v2.kicker}>Explora por fecha</span>
-              <h2>Encuentra tu próxima cita</h2>
+      {model.monthCounts.length > 0 || isHistoricalLanding ? (
+        <section aria-label="Meses del calendario" className={styles.overview}>
+          <div className={v2.shell}>
+            <div className={styles.monthRow}>
+              <div>
+                <span className={v2.kicker}>Explora por fecha</span>
+                <h2>Encuentra tu próxima cita</h2>
+              </div>
+              {isHistoricalLanding ? (
+                <Link className={styles.weekendLink} href="/concentraciones-moteras-este-fin-de-semana">
+                  Este fin de semana · {model.weekendEvents.length}
+                </Link>
+              ) : null}
             </div>
-            {isHistoricalLanding ? (
-              <Link className={styles.weekendLink} href="/concentraciones-moteras-este-fin-de-semana">
-                Este fin de semana · {model.weekendEvents.length}
-              </Link>
+            {model.monthCounts.length ? (
+              <nav aria-label="Concentraciones por mes" className={styles.monthLinks}>
+                {model.monthCounts.map((month) => (
+                  <Link
+                    aria-current={query.month === month.month ? "page" : undefined}
+                    href={queryHref(pathname, { month: month.month })}
+                    key={month.month}
+                  >
+                    {month.label} <span>{month.count}</span>
+                  </Link>
+                ))}
+              </nav>
             ) : null}
           </div>
-          {model.monthCounts.length ? (
-            <nav aria-label="Concentraciones por mes" className={styles.monthLinks}>
-              {model.monthCounts.map((month) => (
-                <Link
-                  aria-current={query.month === month.month ? "page" : undefined}
-                  href={queryHref(pathname, { month: month.month })}
-                  key={month.month}
-                >
-                  {month.label} <span>{month.count}</span>
-                </Link>
-              ))}
-            </nav>
-          ) : null}
-        </div>
-      </section>
+        </section>
+      ) : null}
 
-      <section aria-labelledby="motorcycle-v2-results" className={v2.results} id="eventos">
+      <section aria-labelledby="motorcycle-v2-results" className={`${v2.results} ${styles.annualResults}`} id="eventos">
         <div className={v2.shell}>
           <header className={v2.resultsHeader}>
             <span className={v2.kicker}>Calendario {model.year}</span>
             <h2 id="motorcycle-v2-results">Próximas citas</h2>
-            <p aria-live="polite">{filteredEvents.length} {filteredEvents.length === 1 ? "evento ordenado" : "eventos ordenados"} por fecha</p>
           </header>
 
           <div aria-label="Filtrar concentraciones moteras" className={`${v2.filters} ${styles.filters}`}>
@@ -164,6 +159,7 @@ export default function MotorcycleConcentrationsLandingV2({
           </div>
 
           <div className={v2.resultsLanding}>
+            <p className={styles.resultCount} aria-live="polite">{filteredEvents.length} {filteredEvents.length === 1 ? "evento ordenado" : "eventos ordenados"} por fecha</p>
             {filteredEvents.length ? (
               <div aria-label={`Concentraciones moteras ${model.year}`} className={v2.eventGrid}>
                 {visibleEvents.map((event, index) => (

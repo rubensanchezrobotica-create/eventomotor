@@ -108,28 +108,24 @@ export default async function RodadasMoto2027Page({ searchParams }: { searchPara
           <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(itemList).replace(/</g, "\\u003c") }} />
         )}
         <div className={v2.page}>
-          <section aria-label="Resumen y meses del calendario" className={annual.overview}>
-            <div className={v2.shell}>
-              <dl className={annual.metrics}>
-                <div><dt>Próximas</dt><dd>{calendar.upcoming.length}</dd></div>
-                <div><dt>Circuitos</dt><dd>{calendar.circuits.length}</dd></div>
-                <div><dt>Organizadores</dt><dd>{calendar.operators.length}</dd></div>
-              </dl>
-              <nav className={annual.monthLinks} aria-label="Rodadas por mes">
-                {calendar.months.map((month) => (
-                  <Link key={month} href={calendarHref({ ...query, mes: month })} aria-current={query.mes === month ? "page" : undefined}>
-                    {monthLabel(month)} <span>{calendar.upcoming.filter(event => event.start.slice(5, 7) === month).length}</span>
-                  </Link>
-                ))}
-              </nav>
-            </div>
-          </section>
-          <section aria-labelledby="rodadas-results" className={v2.results} id="eventos">
+          {calendar.months.length > 0 && (
+            <section aria-label="Meses del calendario" className={annual.overview}>
+              <div className={v2.shell}>
+                <nav className={annual.monthLinks} aria-label="Rodadas por mes">
+                  {calendar.months.map((month) => (
+                    <Link key={month} href={calendarHref({ ...query, mes: month })} aria-current={query.mes === month ? "page" : undefined}>
+                      {monthLabel(month)} <span>{calendar.upcoming.filter(event => event.start.slice(5, 7) === month).length}</span>
+                    </Link>
+                  ))}
+                </nav>
+              </div>
+            </section>
+          )}
+          <section aria-labelledby="rodadas-results" className={`${v2.results} ${annual.annualResults}`} id="eventos">
             <div className={v2.shell}>
               <header className={v2.resultsHeader}>
                 <span className={v2.kicker}>Calendario {year}</span>
                 <h2 id="rodadas-results">Próximas rodadas</h2>
-                <p>{calendar.filteredCount} {calendar.filteredCount === 1 ? "convocatoria" : "convocatorias"}</p>
               </header>
               <div className={v2.filters}>
                 <form action={pathname + "#eventos"} method="get" className={annual.filterForm}
@@ -149,6 +145,7 @@ export default async function RodadasMoto2027Page({ searchParams }: { searchPara
                 </form>
               </div>
               <div className={v2.resultsLanding}>
+                <p className={annual.resultCount}>{calendar.filteredCount} {calendar.filteredCount === 1 ? "convocatoria" : "convocatorias"}</p>
                 {calendar.displayed.length ? (
                   <div className={v2.eventGrid}>
                     {previews.map((event, index) => (
