@@ -47,12 +47,3 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-
-
-@media (max-width: 390px) {
-  .metrics.metrics dt {
-    font-size: clamp(0.52rem, 2.55vw, 0.62rem);
-    letter-spacing: 0.025em;
-    overflow-wrap: anywhere;
-  }
-}

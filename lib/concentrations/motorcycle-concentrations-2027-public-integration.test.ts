@@ -68,8 +68,8 @@ test("la ruta 2027 conserva canonical propio y publica enlaces entre anualidades
   assert.match(v2Landing, /import EventCard from "@\/components\/redesign-v2\/EventCard"/);
   assert.match(v2Landing, /assignV2HomeEventImages/);
   assert.match(v2Landing, /filterMotorcycleConcentrations\(model, query\)/);
-  assert.match(v2Landing, /const leadingMonth = model\.monthCounts\[0\]/);
-  assert.match(v2Landing, /leadingMonth\?\.count \?\? 0/);
+  assert.doesNotMatch(v2Landing, /Resumen del calendario/);
+  assert.match(v2Landing, /className=\{v2\.resultsLanding\}>\s*<p className=\{styles\.resultCount\} aria-live="polite">\{filteredEvents\.length\}/);
   assert.match(publicLanding, /year === 2027 && \(/);
   assert.match(publicLanding, /parsedQuery\.when === "weekend" && model\.weekendEvents\.length === 0/);
   assert.match(publicLanding, /parsedQuery\.when === "next30" && model\.nextThirtyDaysEvents\.length === 0/);

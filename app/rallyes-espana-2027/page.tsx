@@ -67,14 +67,9 @@ export default async function RallyesEspana2027Page({ searchParams }: Props) {
             dangerouslySetInnerHTML={{ __html: JSON.stringify(value).replace(/</g, "\\u003c") }} />
         ))}
         <div className={v2.page}>
-          <section aria-label="Resumen y meses del calendario" className={annual.overview}>
-            <div className={v2.shell}>
-              <dl className={`${annual.metrics} ${styles.metrics}`}>
-                <div><dt>Pruebas</dt><dd>{calendar.entries.length}</dd></div>
-                <div><dt>Confirmadas</dt><dd>{calendar.confirmedCount}</dd></div>
-                <div><dt>Provisionales</dt><dd>{calendar.tentativeCount}</dd></div>
-              </dl>
-              {calendar.months.length > 0 && (
+          {calendar.months.length > 0 && (
+            <section aria-label="Meses del calendario" className={annual.overview}>
+              <div className={v2.shell}>
                 <nav aria-label="Rallyes por mes" className={annual.monthLinks}>
                   {calendar.months.map(month => (
                     <Link key={month} prefetch={false} href={rallyCalendarHref({ ...query, month })}
@@ -83,17 +78,16 @@ export default async function RallyesEspana2027Page({ searchParams }: Props) {
                     </Link>
                   ))}
                 </nav>
-              )}
-            </div>
-          </section>
+              </div>
+            </section>
+          )}
 
-          <section aria-labelledby="rallyes-results" className={v2.results} id="eventos">
+          <section aria-labelledby="rallyes-results" className={`${v2.results} ${annual.annualResults}`} id="eventos">
             <div className={v2.shell}>
               <header className={v2.resultsHeader}>
                 <div>
                   <span className={v2.kicker}>Calendario {rallyesYear}</span>
                   <h2 id="rallyes-results">{archived ? "Archivo de pruebas" : "Próximas pruebas"}</h2>
-                  <p>{calendar.filtered.length} {calendar.filtered.length === 1 ? "convocatoria" : "convocatorias"}</p>
                 </div>
                 {(calendar.archive.length > 0 || archived) && (
                   <nav aria-label="Periodo del calendario" className={annual.monthLinks}>
@@ -150,6 +144,7 @@ export default async function RallyesEspana2027Page({ searchParams }: Props) {
               </div>
 
               <div className={v2.resultsLanding}>
+                <p className={annual.resultCount}>{calendar.filtered.length} {calendar.filtered.length === 1 ? "convocatoria" : "convocatorias"}</p>
                 {calendar.displayed.length > 0 ? (
                   <div className={v2.eventGrid}>
                     {calendar.displayed.map(event => (
