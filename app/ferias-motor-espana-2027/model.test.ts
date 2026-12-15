@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { EventItem } from "@/types/event";
 import { auditedFairs, heldOrExcludedFairIds } from "./editorial";
-import { buildFairsCalendar, fairCalendarHref, fairsStructuredData } from "./model";
+import { buildFairsCalendar, fairCalendarHref, fairsStructuredData, ferias2027Metadata } from "./model";
 
 const now = new Date("2026-12-15T12:00:00Z");
 const baseEvent: EventItem = {
@@ -65,4 +65,22 @@ test("filters intersect over the same dataset and encode their state for navigat
   assert.equal(calendar.displayed[0].window.event.id, baseEvent.id);
   assert.match(fairCalendarHref(calendar.query, 2), /\bmes=06\b.*\bpagina=2#eventos$/);
   assert.equal(buildFairsCalendar([baseEvent, provisional], now, { estado: "tentative" }).displayed[0].window.status, "tentative");
+});
+
+test("only the unfiltered production landing is indexable, with one canonical in every environment", () => {
+  const canonical = { canonical: "https://www.eventomotor.com/ferias-motor-espana-2027" };
+  const landing = ferias2027Metadata({}, "production");
+  assert.deepEqual(landing.alternates, canonical);
+  assert.deepEqual(landing.robots, { index: true, follow: true });
+  assert.deepEqual(ferias2027Metadata({ utm_source: "agenda" }, "production").robots, landing.robots);
+  for (const key of ["q", "mes", "provincia", "tipo", "acceso", "estado", "periodo", "pagina"]) {
+    const filtered = ferias2027Metadata({ [key]: "" }, "production");
+    assert.deepEqual(filtered.alternates, canonical);
+    assert.deepEqual(filtered.robots, { index: false, follow: true });
+  }
+  for (const query of [{}, { mes: "02" }]) {
+    const preview = ferias2027Metadata(query, "preview");
+    assert.deepEqual(preview.alternates, canonical);
+    assert.deepEqual(preview.robots, { index: false, follow: false });
+  }
 });

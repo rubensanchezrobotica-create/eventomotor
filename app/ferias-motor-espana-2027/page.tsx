@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
 import EventCard from "@/components/redesign-v2/EventCard";
 import V2InteriorShell from "@/components/redesign-v2/site/V2InteriorShell";
 import { assignV2HomeEventImages } from "@/components/redesign-v2/discipline-fallback-resolver";
@@ -9,29 +8,26 @@ import { redesignV2DisplayPilot } from "@/components/redesign-v2/redesign-v2-fon
 import v2 from "@/components/redesign-v2/zones/TerritoryDetailPage.module.css";
 import annual from "@/components/concentrations/MotorcycleConcentrationsLandingV2.module.css";
 import { getVisibleEventsStrict } from "@/lib/public-events";
-import { SITE_URL, absoluteMetadataTitle } from "@/lib/seo";
+import { FERIAS_2027_PATH } from "@/lib/ferias-2027";
 import {
-  buildFairsCalendar, fairCalendarHref, fairDescription, fairPath, fairTitle, fairYear, fairsPageSize,
-  fairsStructuredData, type FairSearchParams,
+  buildFairsCalendar, fairCalendarHref, fairDescription, fairTitle, fairYear, fairsPageSize,
+  fairsStructuredData, ferias2027Metadata, type FairSearchParams,
 } from "./model";
 import styles from "./ferias.module.css";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = {
-  title: absoluteMetadataTitle(fairTitle + " | Calendario de salones | EventoMotor"),
-  description: fairDescription,
-  alternates: { canonical: SITE_URL + fairPath },
-  robots: { index: false, follow: false },
-};
+type Props = { searchParams: Promise<FairSearchParams> };
+
+export async function generateMetadata({ searchParams }: Props): Promise<Metadata> {
+  return ferias2027Metadata(await searchParams);
+}
 
 const monthFormatter = new Intl.DateTimeFormat("es-ES", { month: "long", timeZone: "UTC" });
 const dates = new Intl.DateTimeFormat("es-ES", { day: "numeric", month: "long", timeZone: "UTC" });
 const monthName = (month: string) => monthFormatter.format(new Date(Date.UTC(fairYear, Number(month) - 1, 1))).replace(/^./, letter => letter.toUpperCase());
 const statusLabel = { confirmed: "Fecha confirmada", tentative: "Fecha provisional" };
 
-export default async function FairsCalendarPage({ searchParams }: { searchParams: Promise<FairSearchParams> }) {
-  if (process.env.VERCEL_ENV !== "preview" && process.env.NODE_ENV !== "development") notFound();
-
+export default async function FairsCalendarPage({ searchParams }: Props) {
   const now = new Date();
   const events = await getVisibleEventsStrict();
   const calendar = buildFairsCalendar(events, now, await searchParams);
@@ -99,7 +95,7 @@ export default async function FairsCalendarPage({ searchParams }: { searchParams
               </header>
 
               <div className={v2.filters}>
-                <form action={fairPath + "#eventos"} method="get" className={annual.filterForm + " " + styles.filterForm}
+                <form action={FERIAS_2027_PATH + "#eventos"} method="get" className={annual.filterForm + " " + styles.filterForm}
                   key={JSON.stringify([query, calendar.page])}>
                   {archived && <input type="hidden" name="periodo" value="archivo" />}
                   <label className={v2.filterField}>

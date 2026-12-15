@@ -1,11 +1,11 @@
 import type { EventItem } from "@/types/event";
 import { isValidIsoDate, madridIsoDate } from "@/lib/concentrations/motorcycle-event-core";
 import { normalizeSeoText } from "@/lib/seo-taxonomy";
-import { SITE_URL } from "@/lib/seo";
+import { FERIAS_2027_PATH, ferias2027Published } from "@/lib/ferias-2027";
+import { SITE_URL, absoluteMetadataTitle } from "@/lib/seo";
 import { auditedFairs, heldOrExcludedFairIds, type FairAccess, type FairSubtype } from "./editorial";
 
 export const fairYear = 2027;
-export const fairPath = "/ferias-motor-espana-2027";
 export const fairTitle = "Ferias del motor en España 2027";
 export const fairDescription = "Calendario de ferias del motor en España 2027. Consulta fechas, recintos y fuentes oficiales de salones del automóvil, clásicos, motos y vehículo de ocasión.";
 
@@ -151,12 +151,24 @@ export function buildFairsCalendar(events: readonly EventItem[], now: Date, para
 export function fairCalendarHref(query: Partial<ReturnType<typeof buildFairsCalendar>["query"]>, page = 1) {
   const params = new URLSearchParams(Object.entries(query).filter(([, value]) => value !== ""));
   if (page > 1) params.set("pagina", String(page));
-  return fairPath + (params.size ? "?" + params.toString() : "") + "#eventos";
+  return FERIAS_2027_PATH + (params.size ? "?" + params.toString() : "") + "#eventos";
+}
+
+export function ferias2027Metadata(params: FairSearchParams, environment?: string) {
+  const published = ferias2027Published(environment);
+  const hasFilters = ["q", "mes", "provincia", "tipo", "acceso", "estado", "periodo", "pagina"]
+    .some(key => params[key] !== undefined);
+  return {
+    title: absoluteMetadataTitle(fairTitle + " | Calendario de salones | EventoMotor"),
+    description: fairDescription,
+    alternates: { canonical: SITE_URL + FERIAS_2027_PATH },
+    robots: { index: published && !hasFilters, follow: published },
+  };
 }
 
 export function fairsStructuredData(displayed: readonly FairEdition[]) {
   return [
-    { "@context": "https://schema.org", "@type": "CollectionPage", name: fairTitle, description: fairDescription, url: SITE_URL + fairPath },
+    { "@context": "https://schema.org", "@type": "CollectionPage", name: fairTitle, description: fairDescription, url: SITE_URL + FERIAS_2027_PATH },
     {
       "@context": "https://schema.org",
       "@type": "ItemList",
