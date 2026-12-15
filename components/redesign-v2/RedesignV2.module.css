@@ -1006,6 +1006,14 @@
   padding: 17px 18px 19px;
 }
 
+.eventCardDateStatus {
+  display: flex;
+}
+
+.eventCardDateStatus + .eventMetaLine {
+  margin-block-start: 8px;
+}
+
 .eventMetaLine {
   display: flex;
   flex-wrap: wrap;

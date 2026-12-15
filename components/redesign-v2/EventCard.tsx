@@ -116,7 +116,9 @@ export default function EventCard({ analyticsSource, className, commercialLabel,
         </div>
         <div className={styles.eventCardBody}>
           {commercialLabel}
-          {dateStatusLabel}
+          {dateStatusLabel ? (
+            <div className={styles.eventCardDateStatus}>{dateStatusLabel}</div>
+          ) : null}
           <div className={styles.eventMetaLine}>
             <span className={styles.statusDot} aria-hidden="true" />
             <span>{previewEventStatus(event, nowIso)}</span>
