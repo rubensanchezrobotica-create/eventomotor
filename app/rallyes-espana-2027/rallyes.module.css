@@ -1,0 +1,58 @@
+.filterForm {
+  grid-template-columns: minmax(0, 1.65fr) repeat(4, minmax(0, 1fr)) auto;
+}
+
+.dateLabel {
+  align-self: flex-start;
+  padding: 3px 8px;
+  border: 1px solid #46535e;
+  border-radius: 4px;
+  color: #e2e8ee;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.dateLabel[data-state="tentative"] {
+  border-color: #77542b;
+  background: #2b2117;
+  color: #ffce90;
+}
+
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-block: 20px;
+}
+
+.exhibitions {
+  margin: 0;
+  padding-inline-start: 1.15rem;
+}
+
+@media (max-width: 1230px) {
+  .filterForm {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1000px) {
+  .filterForm {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 700px) {
+  .filterForm {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+
+@media (max-width: 390px) {
+  .metrics.metrics dt {
+    font-size: clamp(0.52rem, 2.55vw, 0.62rem);
+    letter-spacing: 0.025em;
+    overflow-wrap: anywhere;
+  }
+}

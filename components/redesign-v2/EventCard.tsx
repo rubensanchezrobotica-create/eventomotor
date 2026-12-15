@@ -20,6 +20,7 @@ type EventCardProps = {
   analyticsSource?: string;
   className?: string;
   commercialLabel?: ReactNode;
+  dateStatusLabel?: ReactNode;
   event: PreviewEvent;
   nowIso: string;
   featured?: boolean;
@@ -28,7 +29,7 @@ type EventCardProps = {
   routeMode?: "preview" | "public";
 };
 
-export default function EventCard({ analyticsSource, className, commercialLabel, event, nowIso, featured = false, featuredLabel, resolvedImage, routeMode = "public" }: EventCardProps) {
+export default function EventCard({ analyticsSource, className, commercialLabel, dateStatusLabel, event, nowIso, featured = false, featuredLabel, resolvedImage, routeMode = "public" }: EventCardProps) {
   const image = resolvedImage ?? resolveRedesignEventImage(event);
   const date = previewEventDateLabel(event);
   const publicHref = previewEventHref(event);
@@ -115,6 +116,7 @@ export default function EventCard({ analyticsSource, className, commercialLabel,
         </div>
         <div className={styles.eventCardBody}>
           {commercialLabel}
+          {dateStatusLabel}
           <div className={styles.eventMetaLine}>
             <span className={styles.statusDot} aria-hidden="true" />
             <span>{previewEventStatus(event, nowIso)}</span>

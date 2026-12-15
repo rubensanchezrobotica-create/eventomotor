@@ -12,6 +12,7 @@ import {
 import CompactAgendaSignup from "@/components/redesign-v2/newsletter/CompactAgendaSignup.client";
 import { eventAnalyticsParams } from "@/lib/analytics";
 import { RODADAS_2027_PATH, TRACKDAYS_2027_PATH, rodadas2027Published, trackdays2027Published } from "@/lib/track-participation/activation.server";
+import { RALLYES_2027_PATH, rallyes2027Published } from "@/lib/rallyes-2027";
 import {
   DISCIPLINE_DETAIL_PAGE_SIZE,
   disciplineDetailPageHref,
@@ -268,6 +269,18 @@ export default function DisciplineDetailPage(props: DisciplineDetailPageProps) {
               {trackdays2027Published() && (
                 <Link href={TRACKDAYS_2027_PATH}>Trackdays y tandas de coches 2027 <span aria-hidden="true">→</span></Link>
               )}
+            </nav>
+          </aside>
+        ) : null}
+
+        {routeContext === "public" && model.definition.slug === "rallyes" && rallyes2027Published() ? (
+          <aside aria-labelledby="rallyes-2027-title" className={styles.trackdaysLinks}>
+            <div>
+              <h3 id="rallyes-2027-title">Rallyes en España 2027</h3>
+              <p>Consulta las pruebas confirmadas y las fechas provisionales de la temporada.</p>
+            </div>
+            <nav aria-label="Calendario de rallyes 2027" className={styles.trackdaysLinkList}>
+              <Link href={RALLYES_2027_PATH}>Ver calendario 2027 <span aria-hidden="true">→</span></Link>
             </nav>
           </aside>
         ) : null}
