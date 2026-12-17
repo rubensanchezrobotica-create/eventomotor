@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { NEWSLETTER_CAPACITY_V3 } from "./capacity-policy.mjs";
-import { NEWSLETTER_EDITION_20_CAMPAIGN_KEY, NEWSLETTER_EDITION_20_PREHEADER, NEWSLETTER_EDITION_20_SUBJECT } from "./edition-20-editorial";
+import { NEWSLETTER_EDITION_20_CAMPAIGN_KEY, NEWSLETTER_EDITION_20_PLANNED_IMAGES, NEWSLETTER_EDITION_20_PREHEADER, NEWSLETTER_EDITION_20_SUBJECT } from "./edition-20-editorial";
 import { NEWSLETTER_EDITION_20_CANONICAL_UNSUBSCRIBE_URL, renderEdition20Sendable } from "./edition-20-render";
 import type { NewsletterEdition20ContentVariant } from "./edition-20-territorial";
 import { isValidNewsletterActionTokenShape } from "./schemas";
@@ -11,8 +11,11 @@ export const EDITION_20_DOCUMENT_ROOT = "docs/newsletter/ediciones/2026-12-17";
 export const EDITION_20_PUBLIC_ROOT = "public/newsletter/2026-12-17/assets";
 export const EDITION_20_BRAND_IMAGES = [
   { file: "eventomotor-header.png", width: 1240, height: 200 },
+  { file: "eventomotor-logo.png", width: 520, height: 56 },
 ] as const;
-export const EDITION_20_IMAGE_PLAN = [...EDITION_20_BRAND_IMAGES];
+export const EDITION_20_IMAGE_PLAN = [...NEWSLETTER_EDITION_20_PLANNED_IMAGES, ...EDITION_20_BRAND_IMAGES];
+
+export const EDITION_20_OFFICIAL_LOGO_SHA256 = "d68c8763f1651d942736399bd19d81390b54a7df9e3460a4841c48b752d8ccbc";
 
 export type Edition20Asset = { file: string; width: number; height: number; bytes: number; sha256: string };
 export type Edition20Hashes = Record<NewsletterEdition20ContentVariant, { html: string; text: string }>;
@@ -27,7 +30,7 @@ export type NewsletterEdition20Source = {
 };
 
 // Candidate generation cannot change this gate. Set only after separate authorization
-// and after the header public URL has passed byte-for-byte verification.
+// and after all eight public asset URLs have passed byte-for-byte verification.
 function approvedSeal(): Edition20Seal | null { return null; }
 const approved = approvedSeal();
 export const NEWSLETTER_EDITION_20_ASSET_MANIFEST = approved?.assets ?? [];

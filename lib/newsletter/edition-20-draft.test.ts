@@ -3,7 +3,7 @@ import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import sharp from "sharp";
 import { NEWSLETTER_EDITION_20_CAMPAIGN_KEY, NEWSLETTER_EDITION_20_SUBJECT, NEWSLETTER_EDITION_20_OFFICIAL_GUADALAJARA_URL } from "./edition-20-editorial";
-import { EDITION_20_DOCUMENT_ROOT, EDITION_20_PUBLIC_ROOT, EDITION_20_IMAGE_PLAN, calculateEdition20Identity, calculateEdition20Renders, sha256Edition20, validateEdition20SourceIntegrity, type Edition20Asset } from "./edition-20-content";
+import { EDITION_20_DOCUMENT_ROOT, EDITION_20_PUBLIC_ROOT, EDITION_20_IMAGE_PLAN, EDITION_20_OFFICIAL_LOGO_SHA256, calculateEdition20Identity, calculateEdition20Renders, sha256Edition20, validateEdition20SourceIntegrity, type Edition20Asset } from "./edition-20-content";
 import { NEWSLETTER_EDITION_20_CAPACITY_POLICY, NEWSLETTER_EDITION_20_WORKFLOW_PROTOCOL, newsletterEdition20CampaignIdentity } from "./edition-20-campaign";
 import { NEWSLETTER_EDITION_20_CANONICAL_UNSUBSCRIBE_URL, renderEdition20Draft, renderEdition20Sendable } from "./edition-20-render";
 import { newsletterEdition20ContentVariantForRegion } from "./edition-20-territorial";
@@ -34,7 +34,8 @@ test("variants are exclusive, user-requested events and unchanged common Pingüi
       assert.equal(body.includes("el plazo de inscripción de pilotos ha terminado"), variant === "national");
       assert.doesNotMatch(body, /Zarzadilla|agenda_motor_2026_12_10|Retromóvil/);
     }
-    assert.equal((out.html.match(/<img /g) ?? []).length, 1);
+    assert.equal((out.html.match(/<img /g) ?? []).length, 5);
+    assert.equal((out.html.match(/alt="Recreación editorial fotorrealista, no documental:/g) ?? []).length, 4);
     assert.match(out.html, /PREVIEW LOCAL/);
   }
   assert.throws(() => renderEdition20Draft("barcelona" as "national"), /inactive variant/);
@@ -52,10 +53,11 @@ test("sendable projection personalizes exactly one unsubscribe and all links are
       assert.equal(body.split(tokenUrl).length,2);
       assert.doesNotMatch(body,/PREVIEW LOCAL|data:image|edition20-preview-token-fixture|src="assets\//);
     }
-    assert.deepEqual([...out.html.matchAll(/<img src="([^"]+)"/g)].map(m=>m[1]), ["https://www.eventomotor.com/newsletter/2026-12-17/assets/eventomotor-header.png"]);
+    const expectedImages = ["eventomotor-header.png", "01-arguis-hero.webp", ...(variant === "national" ? ["02-papanoelada-llanes.webp","03-san-silvestre-endurera.webp"] : ["04-papanoelada-alcorcon.webp","05-winter-endurance-jarama.webp"]), "06-pinguinos-2027.webp"];
+    assert.deepEqual([...out.html.matchAll(/<img src="([^"]+)"/g)].map(m=>m[1]), expectedImages.map(file=>"https://www.eventomotor.com/newsletter/2026-12-17/assets/"+file));
     const links = [...out.html.matchAll(/href="([^"]+)"/g)].map(m=>new URL(m[1].replaceAll("&amp;","&")));
     const external = links.filter(u=>u.origin !== "https://www.eventomotor.com").map(u=>u.href);
-    assert.deepEqual(external, variant === "national" ? [NEWSLETTER_EDITION_20_OFFICIAL_GUADALAJARA_URL] : []);
+    assert.deepEqual(external, variant === "national" ? [NEWSLETTER_EDITION_20_OFFICIAL_GUADALAJARA_URL, NEWSLETTER_EDITION_20_OFFICIAL_GUADALAJARA_URL] : []);
     for (const u of links.filter(u=>u.searchParams.has("utm_campaign"))) {
       assert.equal(u.origin,"https://www.eventomotor.com");
       assert.equal(u.searchParams.get("utm_campaign"),NEWSLETTER_EDITION_20_CAMPAIGN_KEY);
@@ -64,24 +66,31 @@ test("sendable projection personalizes exactly one unsubscribe and all links are
       assert.ok(u.searchParams.get("utm_content"));
       uniqueTracked.add(u.href);
     }
-    assert.equal(links.length,8);
+    assert.equal(links.length,12);
   }
   assert.equal(uniqueTracked.size,6);
 });
 
-test("only the opaque 1240×200 brand header is present, bytes are exact", async () => {
+test("six original WebPs plus the two brand assets match exact bytes, dimensions and header opacity", async () => {
   const manifest: Edition20Asset[] = JSON.parse(await readFile(`${EDITION_20_DOCUMENT_ROOT}/asset-manifest.json`,"utf8"));
+  assert.equal(manifest.length,8);
   assert.deepEqual(manifest.map(({file,width,height})=>({file,width,height})), EDITION_20_IMAGE_PLAN);
+  assert.equal(new Set(manifest.map(asset => asset.sha256)).size,8);
+  const expectedFiles = EDITION_20_IMAGE_PLAN.map(({file})=>file).sort();
   for (const dir of [`${EDITION_20_DOCUMENT_ROOT}/assets`,EDITION_20_PUBLIC_ROOT]) {
-    assert.deepEqual(await readdir(dir),["eventomotor-header.png"]);
+    assert.deepEqual((await readdir(dir)).sort(),expectedFiles);
   }
-  const bytes = await readFile(`${EDITION_20_DOCUMENT_ROOT}/assets/eventomotor-header.png`);
-  assert.deepEqual(bytes,await readFile(`${EDITION_20_PUBLIC_ROOT}/eventomotor-header.png`));
-  assert.equal(sha256Edition20(bytes),manifest[0].sha256);
-  assert.equal(bytes.length,manifest[0].bytes);
-  const [dimension,stats] = await Promise.all([sharp(bytes).metadata(),sharp(bytes).stats()]);
-  assert.deepEqual([dimension.width,dimension.height,dimension.format],[1240,200,"png"]);
-  assert.ok(stats.channels.length < 4 || stats.channels[3].min === 255);
+  for (const asset of manifest) {
+    const bytes=await readFile(`${EDITION_20_DOCUMENT_ROOT}/assets/${asset.file}`);
+    assert.deepEqual(bytes,await readFile(`${EDITION_20_PUBLIC_ROOT}/${asset.file}`));
+    assert.equal(sha256Edition20(bytes),asset.sha256);
+    assert.equal(bytes.length,asset.bytes);
+    assert.ok(asset.bytes>0 && asset.bytes<=300_000);
+    const [dimension,stats]=await Promise.all([sharp(bytes).metadata(),sharp(bytes).stats()]);
+    assert.deepEqual([dimension.width,dimension.height,dimension.format],[asset.width,asset.height,asset.file.endsWith(".webp") ? "webp" : "png"]);
+    if (asset.file==="eventomotor-header.png") assert.ok(stats.channels.length<4 || stats.channels[3].min===255);
+    if (asset.file==="eventomotor-logo.png") assert.equal(asset.sha256,EDITION_20_OFFICIAL_LOGO_SHA256);
+  }
 });
 
 test("both previews and canonical hashes reproduce; digest binds each variant, header, protocol", async () => {

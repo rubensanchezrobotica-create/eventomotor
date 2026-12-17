@@ -1,9 +1,58 @@
 [
   {
+    "file": "01-arguis-hero.webp",
+    "width": 1200,
+    "height": 675,
+    "bytes": 298514,
+    "sha256": "4f72be2be8319fa6a37ae2cc3374bc47b4fe6b31b46df94f9d46f46be0b2e5b9"
+  },
+  {
+    "file": "02-papanoelada-llanes.webp",
+    "width": 800,
+    "height": 500,
+    "bytes": 154894,
+    "sha256": "bcfe2fc8489d8c8b13413d624be45955a5f04e4f03cb803ece1e8a449dc5097b"
+  },
+  {
+    "file": "03-san-silvestre-endurera.webp",
+    "width": 800,
+    "height": 500,
+    "bytes": 149504,
+    "sha256": "464cf70f899fd1dd2916b7a375ca988efdeff0a1600f332c021394926689cc85"
+  },
+  {
+    "file": "04-papanoelada-alcorcon.webp",
+    "width": 800,
+    "height": 500,
+    "bytes": 124910,
+    "sha256": "dc56f5bc6b97dc0a3091b4fad73707bb2b6f896a8a0ae81beedd9fe4cb70a986"
+  },
+  {
+    "file": "05-winter-endurance-jarama.webp",
+    "width": 800,
+    "height": 500,
+    "bytes": 80112,
+    "sha256": "82d97a22385a68186891b97e3ff08f2888ff437050cfdf9ce6cc6555d039f894"
+  },
+  {
+    "file": "06-pinguinos-2027.webp",
+    "width": 800,
+    "height": 500,
+    "bytes": 185640,
+    "sha256": "0fdb80924976246d1c6603f9bc1b046cd0a1401994d8a32535e0bec5352d12be"
+  },
+  {
     "file": "eventomotor-header.png",
     "width": 1240,
     "height": 200,
     "bytes": 30147,
     "sha256": "17fe3939587f2d81928709df28af75fe882cd75d3fd40a8b82eed6849b81f01a"
+  },
+  {
+    "file": "eventomotor-logo.png",
+    "width": 520,
+    "height": 56,
+    "bytes": 26745,
+    "sha256": "d68c8763f1651d942736399bd19d81390b54a7df9e3460a4841c48b752d8ccbc"
   }
 ]

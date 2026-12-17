@@ -17,11 +17,24 @@ Se excluyen Zarzadilla y llamadas a inscripciones cerradas. No se afirma acceso 
 
 ## Gráfica
 
-Se conserva el logo de la cabecera habitual Ed19, actualizando únicamente la fecha y edición. Header PNG 1240×200 RGB opaco; no hay fotografías de eventos, imágenes generadas, placeholders ni referencias a assets de otras ediciones. Único archivo en review y public, idéntico frente al manifiesto. El script `node --import tsx scripts/generate-newsletter-edition-20-draft-previews.ts` reproduce la identidad candidata y los HTML/TXT con el token ficticio, no activos. El digest incluye workflowProtocol y los dos renders; la variante Madrid y la nacional tienen tres eventos cada una más Pingüinos.
+Formato habitual aprobado para Ed20: seis recreaciones editoriales originales generadas por IA (no fotografías documentales), cabecera habitual Ed19 con fecha y edición actualizadas y logo oficial intacto. Cada variante contiene cuatro imágenes de eventos: Arguis y Pingüinos comunes, dos tarjetas territoriales. No se reutiliza ninguna foto anterior ni se atribuye la escena generada a participantes reales; alt y pie identifican el carácter representativo.
+
+| Asset | Dimensiones |
+|---|---|
+| 01-arguis-hero.webp | 1200×675 |
+| 02-papanoelada-llanes.webp | 800×500 |
+| 03-san-silvestre-endurera.webp | 800×500 |
+| 04-papanoelada-alcorcon.webp | 800×500 |
+| 05-winter-endurance-jarama.webp | 800×500 |
+| 06-pinguinos-2027.webp | 800×500 |
+| eventomotor-header.png | 1240×200, opaco |
+| eventomotor-logo.png | 520×56, SHA oficial Ed19 |
+
+Los ocho assets en review y public son byte-idénticos frente al manifiesto, cada uno <=300.000 bytes. El script `node --import tsx scripts/generate-newsletter-edition-20-draft-previews.ts` reproduce la identidad candidata y los HTML/TXT con el token ficticio, no activos. El digest incluye workflowProtocol y los dos renders. La versión anterior sin fotografías queda sustituida; no reutilizar su digest.
 
 ## Gates para la primera intervención humana V3.1
 
 * Antes de solicitar aprobación editorial: exigir CI real (typecheck, ESLint, build, suite newsletter), cuatro renders reales desktop/móvil y revisar visualmente. Ejecutar `node docs/newsletter/ediciones/2026-12-17/qa/capture-previews.cjs` en la estación con Chrome y playwright-core; admite variables ED20_CHROME_EXE / ED20_PLAYWRIGHT_CORE. El entorno de preparación no tiene binario Chromium y no ha producido capturas reales; no sustituir por el PNG ilustrativo anterior.
-* Tras aprobación explícita ligada al HEAD exacto y digest: squash, Vercel producción verificada, comprobación pública del único asset por bytes/MIME/SHA y todos los enlaces; activar exclusivamente el sello local y promover las RPC candidatas de Ed20 tras revisión. No tocar el registro compartido ya instalado.
+* Tras aprobación explícita ligada al HEAD exacto y digest: squash, Vercel producción verificada, comprobación pública de los ocho assets por bytes/MIME/SHA y todos los enlaces; activar exclusivamente el sello local y promover las RPC candidatas de Ed20 tras revisión. No tocar el registro compartido ya instalado.
 * Ejecutar una única prueba protegida Madrid a rubensanchezrobotica@gmail.com mediante `operator.ps1 -Action test -Edition 20 -Date 2026-12-17 -Approval 'TEST:agenda_motor_2026_12_17:<digest-autorizado>'`. Comprobar el alcance de la aprobación antes de activar e instalar. Detenerse ante fallo o incertidumbre, sin reintento.
 * Presentar el recibo real y parar en Gmail. Ningún PREPARE, SEND ni DISPATCH de lista queda autorizado por esta PR o por una revisión de contenidos.

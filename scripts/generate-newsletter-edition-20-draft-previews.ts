@@ -2,7 +2,7 @@ import { readFile, readdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import sharp from "sharp";
 import { NEWSLETTER_EDITION_20_CAPACITY_POLICY, NEWSLETTER_EDITION_20_WORKFLOW_PROTOCOL } from "../lib/newsletter/edition-20-campaign";
-import { EDITION_20_DOCUMENT_ROOT, EDITION_20_IMAGE_PLAN, EDITION_20_PUBLIC_ROOT, calculateEdition20Identity, calculateEdition20Renders, sha256Edition20, type Edition20Asset } from "../lib/newsletter/edition-20-content";
+import { EDITION_20_DOCUMENT_ROOT, EDITION_20_IMAGE_PLAN, EDITION_20_OFFICIAL_LOGO_SHA256, EDITION_20_PUBLIC_ROOT, calculateEdition20Identity, calculateEdition20Renders, sha256Edition20, type Edition20Asset } from "../lib/newsletter/edition-20-content";
 import { renderEdition20Draft } from "../lib/newsletter/edition-20-render";
 
 async function main() {
@@ -18,10 +18,12 @@ async function main() {
     const published = await readFile(resolve(EDITION_20_PUBLIC_ROOT, asset.file));
     const [info, stats] = await Promise.all([sharp(bytes).metadata(), sharp(bytes).stats()]);
     if (!bytes.equals(published) || info.width !== asset.width || info.height !== asset.height ||
-        info.format !== "png" || (info.pages ?? 1) !== 1 || !bytes.length || bytes.length > 300_000 ||
-        (stats.channels.length === 4 && stats.channels[3].min !== 255)) throw new Error("Ed20 header integrity failed");
+        info.format !== (asset.file.endsWith(".webp") ? "webp" : "png") || (info.pages ?? 1) !== 1 || !bytes.length || bytes.length > 300_000 ||
+        (asset.file === "eventomotor-header.png" && stats.channels.length === 4 && stats.channels[3].min !== 255) ||
+        (asset.file === "eventomotor-logo.png" && sha256Edition20(bytes) !== EDITION_20_OFFICIAL_LOGO_SHA256)) throw new Error("Ed20 asset integrity failed: " + asset.file);
     return {...asset, bytes: bytes.length, sha256: sha256Edition20(bytes)};
   }));
+  if (new Set(manifest.map(({sha256}) => sha256)).size !== manifest.length) throw new Error("Duplicate asset bytes");
   const renders = calculateEdition20Renders();
   const identity = calculateEdition20Identity(manifest, renders);
   const descriptor = {edition: 20, identity, capacityPolicy: NEWSLETTER_EDITION_20_CAPACITY_POLICY, workflowProtocol: NEWSLETTER_EDITION_20_WORKFLOW_PROTOCOL};

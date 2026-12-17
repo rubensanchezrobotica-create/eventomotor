@@ -58,9 +58,9 @@ declare
 begin
   if p_edition_key is distinct from 'agenda_motor_2026_12_17'
     or p_subject is distinct from 'Arguis, papanoeladas moteras y ocho horas en el Jarama'
-    or p_html_sha256 is distinct from 'd10d11337f8ffb1781eec2a7709a618e35ec90e6e35331b4a439f5d1d82030cf'
-    or p_text_sha256 is distinct from '3cb7bc2ff7ab4526bcbf6b5770912f6bfe891f77e4e4929198cda492feb7ae8f'
-    or p_content_manifest_digest is distinct from '98595e57f4e6b74ffe57c6497dcf7e0364b3352e188cd091b51983f94344cc5f' then
+    or p_html_sha256 is distinct from '3653bfe7d79692cead38fc5e74c5486789dae045a02802a66a64e228b2e81d9f'
+    or p_text_sha256 is distinct from '19513a370cb474025a8870a1b47f4e6828506e39fb4f391106b1a4cb504934eb'
+    or p_content_manifest_digest is distinct from '3f0a19afd032bfa831c35c04ad6a03948476765ca2bf621aa7af4b914d9bdd1e' then
     raise exception 'invalid newsletter edition 20 campaign identity';
   end if;
 
@@ -193,9 +193,9 @@ declare
 begin
   if p_edition_key is distinct from 'agenda_motor_2026_12_17'
     or p_subject is distinct from 'Arguis, papanoeladas moteras y ocho horas en el Jarama'
-    or p_html_sha256 is distinct from 'd10d11337f8ffb1781eec2a7709a618e35ec90e6e35331b4a439f5d1d82030cf'
-    or p_text_sha256 is distinct from '3cb7bc2ff7ab4526bcbf6b5770912f6bfe891f77e4e4929198cda492feb7ae8f'
-    or p_content_manifest_digest is distinct from '98595e57f4e6b74ffe57c6497dcf7e0364b3352e188cd091b51983f94344cc5f' then
+    or p_html_sha256 is distinct from '3653bfe7d79692cead38fc5e74c5486789dae045a02802a66a64e228b2e81d9f'
+    or p_text_sha256 is distinct from '19513a370cb474025a8870a1b47f4e6828506e39fb4f391106b1a4cb504934eb'
+    or p_content_manifest_digest is distinct from '3f0a19afd032bfa831c35c04ad6a03948476765ca2bf621aa7af4b914d9bdd1e' then
     raise exception 'invalid newsletter edition 20 campaign identity';
   end if;
 
@@ -355,9 +355,9 @@ declare
 begin
   if p_edition_key is distinct from 'agenda_motor_2026_12_17'
     or p_subject is distinct from 'Arguis, papanoeladas moteras y ocho horas en el Jarama'
-    or p_html_sha256 is distinct from 'd10d11337f8ffb1781eec2a7709a618e35ec90e6e35331b4a439f5d1d82030cf'
-    or p_text_sha256 is distinct from '3cb7bc2ff7ab4526bcbf6b5770912f6bfe891f77e4e4929198cda492feb7ae8f'
-    or p_content_manifest_digest is distinct from '98595e57f4e6b74ffe57c6497dcf7e0364b3352e188cd091b51983f94344cc5f' then
+    or p_html_sha256 is distinct from '3653bfe7d79692cead38fc5e74c5486789dae045a02802a66a64e228b2e81d9f'
+    or p_text_sha256 is distinct from '19513a370cb474025a8870a1b47f4e6828506e39fb4f391106b1a4cb504934eb'
+    or p_content_manifest_digest is distinct from '3f0a19afd032bfa831c35c04ad6a03948476765ca2bf621aa7af4b914d9bdd1e' then
     raise exception 'invalid newsletter edition 20 audit identity';
   end if;
 
@@ -543,7 +543,7 @@ begin
   select w.claim_addresses into strict v_addresses
   from newsletter_operator_private.workflow w join public.newsletter_campaigns cs on cs.edition_key=w.edition_key
   where cs.id=p_campaign_id and cs.status='sending' and cs.edition_key='agenda_motor_2026_12_17'
-    and cs.content_manifest_digest='98595e57f4e6b74ffe57c6497dcf7e0364b3352e188cd091b51983f94344cc5f' and w.digest=cs.content_manifest_digest and w.reserved_at is not null;
+    and cs.content_manifest_digest='3f0a19afd032bfa831c35c04ad6a03948476765ca2bf621aa7af4b914d9bdd1e' and w.digest=cs.content_manifest_digest and w.reserved_at is not null;
   if v_addresses is null then raise exception 'V3.1 immutable delivery reservation missing'; end if;
   select * into c from public.claim_newsletter_campaign_delivery_v2(p_campaign_id,p_token_hash,false);
   if not found then return; end if;

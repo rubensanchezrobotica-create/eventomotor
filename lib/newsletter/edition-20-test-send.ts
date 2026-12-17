@@ -115,7 +115,7 @@ export async function executeNewsletterEdition20TestSend(
     if (environment.armed !== NEWSLETTER_EDITION_20_TEST_ARMED_VALUE) fail("send_not_armed");
   }
 
-  // This checks the exact header asset, both sealed renders and the manifest
+  // This checks the eight exact assets, both sealed renders and the manifest
   // before selecting the Madrid projection; no database is involved.
   const content = prepareEdition20Content(
     options.source,
