@@ -559,4 +559,3 @@ revoke all on function public.claim_newsletter_campaign_delivery_edition_20(uuid
 grant execute on function public.claim_newsletter_campaign_delivery_edition_20(uuid,text) to service_role;
 
 commit;
-
