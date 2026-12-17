@@ -1,0 +1,14 @@
+{
+  "status": "CANDIDATE_ONLY_SEAL_CLOSED",
+  "missing": [],
+  "renders": {
+    "national": {
+      "html": "ab3252c705c6aa8e8fd8a5ff4d0f8fed85e1bfc8e4d8867ea3b4ce552bf78bde",
+      "text": "92d70c282dac628060b1eb19535a2729ee9275dc66a9d7cec28274f9598b558a"
+    },
+    "madrid": {
+      "html": "f71599ac673cc2515c0b17255a0b62894b825a504cd52e0d999b77cd9421cbd7",
+      "text": "856b65de0374f1468bf544f7a376dcf7dc8bb2e2f461c2933c3d32f7ea4e1fe2"
+    }
+  }
+}

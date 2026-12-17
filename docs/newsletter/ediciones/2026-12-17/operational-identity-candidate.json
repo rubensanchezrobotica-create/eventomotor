@@ -1,0 +1,26 @@
+{
+  "edition": 20,
+  "identity": {
+    "editionKey": "agenda_motor_2026_12_17",
+    "subject": "Arguis, papanoeladas moteras y ocho horas en el Jarama",
+    "htmlSha256": "ab3252c705c6aa8e8fd8a5ff4d0f8fed85e1bfc8e4d8867ea3b4ce552bf78bde",
+    "textSha256": "92d70c282dac628060b1eb19535a2729ee9275dc66a9d7cec28274f9598b558a",
+    "contentManifestDigest": "49eb5490a27e716342f0c5c0022ba5ac04b0310525cdf5a683fb7344f4be274d"
+  },
+  "capacityPolicy": {
+    "version": "newsletter-v3",
+    "maxRecipients": 2000
+  },
+  "workflowProtocol": "newsletter-v3.1",
+  "renders": {
+    "national": {
+      "html": "ab3252c705c6aa8e8fd8a5ff4d0f8fed85e1bfc8e4d8867ea3b4ce552bf78bde",
+      "text": "92d70c282dac628060b1eb19535a2729ee9275dc66a9d7cec28274f9598b558a"
+    },
+    "madrid": {
+      "html": "f71599ac673cc2515c0b17255a0b62894b825a504cd52e0d999b77cd9421cbd7",
+      "text": "856b65de0374f1468bf544f7a376dcf7dc8bb2e2f461c2933c3d32f7ea4e1fe2"
+    }
+  },
+  "status": "NOT_APPROVED_FOR_PRODUCTION"
+}
