@@ -50,7 +50,8 @@ async function main() {
         const name = `${item.variant}-${item.device}.png`;
         await page.screenshot({ path: path.join(__dirname, name), fullPage: true });
         console.log(JSON.stringify({ screenshot: name, ...result }));
-        if (result.scrollWidth > result.viewport || result.imageCount !== 5 || result.pendingImages !== 0 ||
+        if (result.scrollWidth > result.viewport || result.imageCount !== (item.variant === "national" ? 6 : 5) ||
+            result.links !== (item.variant === "national" ? 14 : 12) || result.pendingImages !== 0 ||
             result.loadedImages !== result.imageCount || result.distortedImages.length || result.badLinks ||
             !result.footerVisible || result.ctaVisible !== result.links ||
             result.madridModuleCount !== (item.variant === "madrid" ? 1 : 0)) {

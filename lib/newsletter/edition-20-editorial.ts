@@ -16,6 +16,18 @@ export type NewsletterEdition20Event = {
   image: string;
   imageAlt: string;
 };
+const winterEnduranceJarama = {
+  label: "Resistencia · Madrid",
+  title: "Ocho horas para despedir la temporada en el Jarama",
+  date: "Sábado 19 diciembre",
+  place: "Circuito de Madrid Jarama – RACE · 12:00",
+  body: "El último desafío del calendario deportivo del circuito enfrenta a los equipos a ocho horas de carrera, relevos, paradas y estrategia. La prueba arranca a mediodía y cuenta con actividades para el público.",
+  cta: "Descubrir la Winter Endurance",
+  url: "https://www.eventomotor.com/evento/winter-endurance-jarama-san-sebastian-reyes-2026-12-19?utm_source=la_agenda_motor&utm_medium=email&utm_campaign=agenda_motor_2026_12_17&utm_content=winter_endurance_jarama",
+  image: "05-winter-endurance-jarama.webp",
+  imageAlt: "Recreación editorial fotorrealista, no documental: coches de resistencia en una curva de un circuito español"
+} as const satisfies NewsletterEdition20Event;
+
 export const NEWSLETTER_EDITION_20_EVENTS = {
   "national": [
     {
@@ -51,6 +63,7 @@ export const NEWSLETTER_EDITION_20_EVENTS = {
       "image": "03-san-silvestre-endurera.webp",
       "imageAlt": "Recreación editorial fotorrealista, no documental: un piloto de enduro en un recorrido de tierra en invierno"
     },
+    winterEnduranceJarama,
     {
       "label": "Próxima cita · Valladolid",
       "title": "Pingüinos 2027: el precio cambia el lunes",
@@ -86,17 +99,7 @@ export const NEWSLETTER_EDITION_20_EVENTS = {
       "image": "04-papanoelada-alcorcon.webp",
       "imageAlt": "Recreación editorial fotorrealista, no documental: motoristas en un encuentro navideño solidario con recogida de juguetes"
     },
-    {
-      "label": "Resistencia · Madrid",
-      "title": "Ocho horas para despedir la temporada en el Jarama",
-      "date": "Sábado 19 diciembre",
-      "place": "Circuito de Madrid Jarama – RACE · 12:00",
-      "body": "El último desafío del calendario deportivo del circuito enfrenta a los equipos a ocho horas de carrera, relevos, paradas y estrategia. La prueba arranca a mediodía y cuenta con actividades para el público.",
-      "cta": "Descubrir la Winter Endurance",
-      "url": "https://www.eventomotor.com/evento/winter-endurance-jarama-san-sebastian-reyes-2026-12-19?utm_source=la_agenda_motor&utm_medium=email&utm_campaign=agenda_motor_2026_12_17&utm_content=winter_endurance_jarama",
-      "image": "05-winter-endurance-jarama.webp",
-      "imageAlt": "Recreación editorial fotorrealista, no documental: coches de resistencia en una curva de un circuito español"
-    },
+    winterEnduranceJarama,
     {
       "label": "Próxima cita · Valladolid",
       "title": "Pingüinos 2027: el precio cambia el lunes",

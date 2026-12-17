@@ -18,7 +18,7 @@ test("Ed20 opts into V3.1, preserving V3 capacity and the exact campaign subject
   for (const region of ["madrid", "andalucia", "cataluna", null, undefined]) assert.equal(newsletterEdition20ContentVariantForRegion(region), "national");
 });
 
-test("variants are exclusive, user-requested events and unchanged common Pingüinos pricing", () => {
+test("regional cards stay exclusive, with one Jarama card and unchanged Pingüinos pricing in both variants", () => {
   for (const variant of ["national", "madrid"] as const) {
     const out = renderEdition20Draft(variant);
     for (const body of [out.html, out.text]) {
@@ -30,15 +30,29 @@ test("variants are exclusive, user-requested events and unchanged common Pingüi
       assert.equal(body.includes("Papanoelada de Llanes"), variant === "national");
       assert.equal(body.includes("La San Silvestre Endurera"), variant === "national");
       assert.equal(body.includes("Papanoelada de Alcorcón"), variant === "madrid");
-      assert.equal(body.includes("Descubrir la Winter Endurance"), variant === "madrid");
+      assert.equal(body.split("Descubrir la Winter Endurance").length - 1, 1);
       assert.equal(body.includes("el plazo de inscripción de pilotos ha terminado"), variant === "national");
       assert.doesNotMatch(body, /Zarzadilla|agenda_motor_2026_12_10|Retromóvil/);
     }
-    assert.equal((out.html.match(/<img /g) ?? []).length, 5);
-    assert.equal((out.html.match(/alt="Recreación editorial fotorrealista, no documental:/g) ?? []).length, 4);
+    assert.equal((out.html.match(/<img /g) ?? []).length, variant === "national" ? 6 : 5);
+    assert.equal((out.html.match(/alt="Recreación editorial fotorrealista, no documental:/g) ?? []).length, variant === "national" ? 5 : 4);
     assert.match(out.html, /PREVIEW LOCAL/);
   }
   assert.throws(() => renderEdition20Draft("barcelona" as "national"), /inactive variant/);
+});
+
+test("national reuses the unchanged Madrid Jarama card and text, before the Pingüinos closing block", () => {
+  const [national, madrid] = [renderEdition20Draft("national"), renderEdition20Draft("madrid")];
+  const jaramaCard = (html: string) => html.match(
+    /<tr><td style="padding:0 0 16px;"><table[^>]*><tr><td[^>]*><a[^>]*><img src="assets\/05-winter-endurance-jarama\.webp"[^]*?<\/td><\/tr><\/table><\/td><\/tr>/,
+  )?.[0];
+  const jaramaText = (body: string) => body.match(/^RESISTENCIA · MADRID\n[^]*?(?=\n\nPRÓXIMA CITA · VALLADOLID)/m)?.[0];
+  const expectedCard = jaramaCard(madrid.html);
+  const expectedText = jaramaText(madrid.text);
+  assert.ok(expectedCard && expectedText);
+  assert.equal(jaramaCard(national.html), expectedCard);
+  assert.equal(jaramaText(national.text), expectedText);
+  assert.ok(national.html.indexOf(expectedCard) < national.html.indexOf("Pingüinos 2027: el precio cambia el lunes"));
 });
 
 test("sendable projection personalizes exactly one unsubscribe and all links are explicit", () => {
@@ -53,7 +67,7 @@ test("sendable projection personalizes exactly one unsubscribe and all links are
       assert.equal(body.split(tokenUrl).length,2);
       assert.doesNotMatch(body,/PREVIEW LOCAL|data:image|edition20-preview-token-fixture|src="assets\//);
     }
-    const expectedImages = ["eventomotor-header.png", "01-arguis-hero.webp", ...(variant === "national" ? ["02-papanoelada-llanes.webp","03-san-silvestre-endurera.webp"] : ["04-papanoelada-alcorcon.webp","05-winter-endurance-jarama.webp"]), "06-pinguinos-2027.webp"];
+    const expectedImages = ["eventomotor-header.png", "01-arguis-hero.webp", ...(variant === "national" ? ["02-papanoelada-llanes.webp","03-san-silvestre-endurera.webp"] : ["04-papanoelada-alcorcon.webp"]), "05-winter-endurance-jarama.webp", "06-pinguinos-2027.webp"];
     assert.deepEqual([...out.html.matchAll(/<img src="([^"]+)"/g)].map(m=>m[1]), expectedImages.map(file=>"https://www.eventomotor.com/newsletter/2026-12-17/assets/"+file));
     const links = [...out.html.matchAll(/href="([^"]+)"/g)].map(m=>new URL(m[1].replaceAll("&amp;","&")));
     const external = links.filter(u=>u.origin !== "https://www.eventomotor.com").map(u=>u.href);
@@ -66,7 +80,7 @@ test("sendable projection personalizes exactly one unsubscribe and all links are
       assert.ok(u.searchParams.get("utm_content"));
       uniqueTracked.add(u.href);
     }
-    assert.equal(links.length,12);
+    assert.equal(links.length,variant === "national" ? 14 : 12);
   }
   assert.equal(uniqueTracked.size,6);
 });
