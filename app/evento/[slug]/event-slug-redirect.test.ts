@@ -60,7 +60,7 @@ test("un evento inexistente devuelve ausencia y conserva notFound", () => {
     "const siteUrl = getSiteUrl()",
   );
 
-  assert.match(lookup, /if \(error \|\| !data\) return null;/);
+  assert.match(lookup, /if \(!data\) return \{ event: null \};/);
   assert.match(route, /if \(!event\) notFound\(\);/);
 });
 
@@ -72,7 +72,7 @@ test("un evento no visible queda fuera de la consulta dirigida", () => {
   );
 
   assert.match(lookup, /\.eq\("visible", true\)/);
-  assert.match(lookup, /if \(error \|\| !data\) return null;/);
+  assert.match(lookup, /if \(!data\) return \{ event: null \};/);
 });
 
 test("la resolución no depende de cargar las primeras 1.000 filas", () => {
@@ -88,8 +88,9 @@ test("la resolución no depende de cargar las primeras 1.000 filas", () => {
   );
 
   assert.doesNotMatch(lookup, /getVisibleEvents\(\)/);
-  assert.doesNotMatch(lookup, /\.find\(/);
-  assert.match(route, /getEventBySlug\(slug\)/);
+  assert.match(lookup, /if \(error\) \{/);
+  assert.match(lookup, /throw new Error\("Event detail temporarily unavailable\."\)/);
+  assert.match(route, /cachedEventBySlug\(slug\)/);
   assert.doesNotMatch(route, /events\.find\(/);
 });
 
@@ -100,7 +101,7 @@ test("la ficha reutiliza el loader compartido paginado para la colección visibl
     "const siteUrl = getSiteUrl()",
   );
 
-  assert.match(page, /import \{ getVisibleEvents \} from "@\/lib\/public-events";/);
+  assert.match(page, /import \{ getVisibleEvents, getVisibleEventsWithStatus \} from "@\/lib\/public-events";/);
   assert.doesNotMatch(page, /async function getVisibleEvents/);
   assert.doesNotMatch(page, /\.select\("\*"\)/);
   assert.match(route, /getVisibleEvents\(\)/);

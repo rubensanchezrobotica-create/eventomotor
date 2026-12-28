@@ -33,7 +33,7 @@ test("la Preview Calendar es noindex, nofollow y no crea canonical ni JSON-LD", 
 test("A10D convierte /calendario en la página V2 pública, dinámica y con contexto explícito", () => {
   assert.match(publicPage, /await connection\(\)/);
   assert.match(publicPage, /searchParams:\s*Promise<CalendarQueryRecord>/);
-  assert.match(publicPage, /getVisibleEvents\(\)/);
+  assert.match(publicPage, /getVisibleEventsWithStatus\(\)/);
   assert.match(publicPage, /<V2InteriorShell[\s\S]*?navigationMode="public"/);
   assert.match(publicPage, /<CalendarPageExperience/);
   assert.doesNotMatch(publicPage, /redirect|permanentRedirect|\/preview\//);

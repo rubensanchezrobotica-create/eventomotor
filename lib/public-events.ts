@@ -8,6 +8,8 @@ import { FALLBACK_EVENTS } from "@/lib/fallback-events";
 import { createEventSlug } from "@/lib/slug";
 import { resolveFeaturedStatus } from "@/lib/temporary-featured-events";
 import type { EventItem } from "@/types/event";
+import { createCachedPublicCatalog } from "@/lib/public-catalog-cache.server";
+import type { PublicCatalogResult, PublicCatalogSnapshot } from "@/lib/public-catalog-resilience";
 
 const HOME_EVENT_SELECT = [
   "id",
@@ -135,9 +137,8 @@ function fallbackVisibleEvents(): EventItem[] {
   }));
 }
 
-type VisibleEventsFailureMode = "fallback" | "strict";
-
 export const VISIBLE_EVENTS_PAGE_SIZE = 500;
+export const PUBLIC_CATALOG_READ_TIMEOUT_MS = 10_000;
 
 type PaginatedRowsResult<Row> = {
   data: Row[] | null;
@@ -173,63 +174,56 @@ export async function collectPaginatedRows<Row>(
 export function fetchAllVisibleEventRows(
   supabase: SupabaseClient<Database>,
 ) {
+  // One bounded attempt per page; the catalogue cache owns the retry policy.
+  const signal = AbortSignal.timeout(PUBLIC_CATALOG_READ_TIMEOUT_MS);
   return collectPaginatedRows<EventRow>((from, to) => supabase
     .from("events")
     .select("*")
     .eq("visible", true)
     .order("start_date", { ascending: true })
     .order("id", { ascending: true })
-    .range(from, to));
+    .range(from, to)
+    .abortSignal(signal)
+    .retry(false));
 }
 
-function handleVisibleEventsFailure(
-  failureMode: VisibleEventsFailureMode,
-  message: string,
-) {
-  if (failureMode === "strict") {
-    throw new Error(message);
-  }
-
-  return fallbackVisibleEvents();
-}
-
-async function loadVisibleEvents(failureMode: VisibleEventsFailureMode) {
+async function loadPublicCatalogSnapshot(): Promise<PublicCatalogSnapshot> {
   const supabase = createSupabaseServerClient();
-
-  if (!supabase) {
-    return handleVisibleEventsFailure(
-      failureMode,
-      "Supabase is not configured for the strict visible-events loader.",
-    );
-  }
-
+  if (!supabase) throw new Error("Supabase is not configured for the strict visible-events loader.");
   const { data, error } = await fetchAllVisibleEventRows(supabase);
+  if (error || !data) throw new Error("Supabase visible-events query failed.");
+  if (!data.length) throw new Error("Supabase visible-events query returned an unexpected empty result.");
+  return {
+    capturedAt: new Date().toISOString(),
+    updatedAt: data.reduce((latest, row) => row.updated_at > latest ? row.updated_at : latest, data[0].updated_at),
+    events: data.filter(isPublicAttendanceEvent).map(mapEventRowToEventItem),
+  };
+}
 
-  if (error || !data) {
-    return handleVisibleEventsFailure(
-      failureMode,
-      "Supabase visible-events query failed.",
-    );
+let cachedCatalog: ReturnType<typeof createCachedPublicCatalog> | undefined;
+function productionCatalogEnabled() {
+  return process.env.NODE_ENV === "production" && Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
+}
+
+export async function getVisibleEventsWithStatus(): Promise<PublicCatalogResult> {
+  if (productionCatalogEnabled()) {
+    cachedCatalog ??= createCachedPublicCatalog(loadPublicCatalogSnapshot);
+    return cachedCatalog();
   }
-
-  if (!data.length) {
-    return handleVisibleEventsFailure(
-      failureMode,
-      "Supabase visible-events query returned an unexpected empty result.",
-    );
+  try {
+    return { ...await loadPublicCatalogSnapshot(), status: "fresh" };
+  } catch {
+    // Preserve fixture/dev behavior without seeding live cache with demo rows.
+    return { events: fallbackVisibleEvents(), capturedAt: "", updatedAt: new Date().toISOString(), status: "unavailable" };
   }
-
-  return (data as EventRow[])
-    .filter(isPublicAttendanceEvent)
-    .map(mapEventRowToEventItem);
 }
 
 export async function getVisibleEvents() {
-  return loadVisibleEvents("fallback");
+  return (await getVisibleEventsWithStatus()).events;
 }
 
 export async function getVisibleEventsStrict() {
-  return loadVisibleEvents("strict");
+  return (await loadPublicCatalogSnapshot()).events;
 }
 
 export async function getHomeVisibleEvents() {

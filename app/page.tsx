@@ -10,7 +10,8 @@ import {
   evaluateNewsletterPublicLaunchResendConfiguration,
 } from "@/lib/newsletter/resend-config.server";
 import { isNewsletterPublicLaunchPageRequestAllowed } from "@/lib/newsletter/r5b-guard";
-import { getVisibleEvents } from "@/lib/public-events";
+import { getVisibleEventsWithStatus } from "@/lib/public-events";
+import CatalogAvailabilityNotice from "@/components/redesign-v2/site/CatalogAvailabilityNotice";
 import { absoluteUrl, DEFAULT_OG_IMAGE, HOME_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/seo";
 
 export const metadata: Metadata = {
@@ -46,9 +47,9 @@ const websiteJsonLd = {
 
 export default async function HomePage() {
   await connection();
-  const [requestHeaders, initialEvents] = await Promise.all([
+  const [requestHeaders, catalog] = await Promise.all([
     headers(),
-    getVisibleEvents(),
+    getVisibleEventsWithStatus(),
   ]);
   const publicConfiguration =
     evaluateNewsletterPublicLaunchResendConfiguration(
@@ -75,8 +76,9 @@ export default async function HomePage() {
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteJsonLd) }} />
+      <CatalogAvailabilityNotice status={catalog.status} capturedAt={catalog.capturedAt} />
       <RedesignV2Home
-        events={initialEvents}
+        events={catalog.events}
         newsletterVisible={newsletterPublicLaunchEnabled}
         newsletterQaVisible={newsletterSurface.visible && !newsletterPublicLaunchEnabled}
         newsletterCanSubmitLive={newsletterSurface.canSubmitLive}

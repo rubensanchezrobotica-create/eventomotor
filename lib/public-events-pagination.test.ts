@@ -195,3 +195,26 @@ test("NULL y todos los estados no cancelados se conservan sin reintroducir fallb
   const api = await withPaginatedSupabase(rows, getEventsApi);
   assert.deepEqual((await api.result.json()).events, []);
 });
+
+test("una respuesta 503 pública no se multiplica por los reintentos del SDK", async () => {
+  const originalFetch = globalThis.fetch;
+  const previousUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const previousKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  let requests = 0;
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://supabase.test";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
+  globalThis.fetch = (async () => {
+    requests++;
+    return new Response(JSON.stringify({ code: "TEST_OFFLINE", message: "unavailable" }), { status: 503, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    await assert.rejects(getVisibleEventsStrict(), /visible-events query failed/);
+    assert.equal(requests, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (previousUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    else process.env.NEXT_PUBLIC_SUPABASE_URL = previousUrl;
+    if (previousKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = previousKey;
+  }
+});
