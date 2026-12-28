@@ -11,7 +11,8 @@ import { redesignV2DisplayPilot } from "@/components/redesign-v2/redesign-v2-fon
 import { projectPreviewEvent } from "@/components/redesign-v2/redesign-v2-model";
 import V2InteriorShell from "@/components/redesign-v2/site/V2InteriorShell";
 import { getVehicleType } from "@/lib/event-classification";
-import { getVisibleEvents } from "@/lib/public-events";
+import { getVisibleEventsWithStatus } from "@/lib/public-events";
+import CatalogAvailabilityNotice from "@/components/redesign-v2/site/CatalogAvailabilityNotice";
 import { SITE_URL } from "@/lib/seo";
 import { getCommercialCampaignRegistry } from "@/lib/commercial/campaign-registry.server";
 
@@ -35,7 +36,8 @@ export default async function CalendarPage({ searchParams }: CalendarPageProps) 
   const now = new Date();
   const today = madridCalendarDateKey(now);
   const initialState = parseCalendarUrlState(await searchParams, today);
-  const events = (await getVisibleEvents()).map((event) => projectPreviewEvent({
+  const catalog = await getVisibleEventsWithStatus();
+  const events = catalog.events.map((event) => projectPreviewEvent({
     ...event,
     vehicleType: getVehicleType(event),
   }));
@@ -56,6 +58,7 @@ export default async function CalendarPage({ searchParams }: CalendarPageProps) 
       title="Calendario de eventos"
       upcomingCount={upcomingCount}
     >
+      <CatalogAvailabilityNotice status={catalog.status} capturedAt={catalog.capturedAt} />
       <CalendarPageExperience
         commercialCampaigns={getCommercialCampaignRegistry({ now, demoEventDate: initialState.date })}
         events={events}

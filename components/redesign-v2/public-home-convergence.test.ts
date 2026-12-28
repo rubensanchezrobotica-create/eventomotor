@@ -16,7 +16,7 @@ const layout = readFileSync(new URL("../../app/layout.tsx", import.meta.url), "u
 test("A10C converge / al renderer V2 con contexto público explícito y datos por petición", () => {
   assert.match(publicRoute, /import RedesignV2Home from "@\/components\/redesign-v2\/RedesignV2Home"/);
   assert.match(publicRoute, /await connection\(\)/);
-  assert.match(publicRoute, /getVisibleEvents\(\)/);
+  assert.match(publicRoute, /getVisibleEventsWithStatus\(\)/);
   assert.match(publicRoute, /<RedesignV2Home[\s\S]*?routeMode="public"/);
   assert.doesNotMatch(publicRoute, /PreviewHomePage|getHomeVisibleEvents|\/api\/events/);
 });
