@@ -430,3 +430,95 @@ test("SQL cap, sealed identity, ACL, revoked eligibility and atomic ownership re
   assert.notEqual(after.campaignStatus, "completed");
   assert.equal(calls.record_newsletter_campaign_delivery_accepted, undefined);
 });
+
+test("isolated cloud approval journal gates the existing V3.1 engine and reconciles 500 simulated deliveries", { timeout: 120_000 }, async (t) => {
+  const db = await createDatabase(t, true);
+  await seed(db, 500);
+  const candidate = await readFile(new URL("../../docs/newsletter/cloud-control-candidate.sql.template", import.meta.url), "utf8");
+  const guard = "do $$ begin raise exception 'CLOUD_CONTROL_CANDIDATE_NOT_FOR_INSTALL'; end; $$;";
+  assert.equal(candidate.split(guard).length, 2);
+  await db.exec(candidate.replace(guard, "")); // only in-memory PGlite
+  const namespace = 'newsletter_cloud_private.';
+  const sql = (functionName, params) => db.query(`select * from ${namespace}${functionName}(${params.map((_,i)=>`$${i+1}`).join(',')})`,params);
+  const get = async (functionName, params) => (await sql(functionName, params)).rows[0];
+  const claimJob = async (job) => {
+    await db.exec('set role newsletter_cloud_worker');
+    try { return (await sql('claim_job',[job])).rows; } finally { await db.exec('reset role'); }
+  };
+  await sql('register_edition',[identity.editionKey,edition,identity.contentManifestDigest,'f'.repeat(40)]);
+  const calls = {};
+  const repo = createV3Repository(localClient(db, calls), edition, identity, V31);
+  const testAuthorization = `TEST:${identity.editionKey}:${identity.contentManifestDigest}`;
+  const expires = new Date(Date.now()+10*60_000).toISOString();
+  const testJob = (await get('authorize_test',[identity.editionKey,testAuthorization,expires])).authorize_test;
+  const [testClaim] = await claimJob(testJob);
+  assert.equal(testClaim.approval,testAuthorization);
+  assert.deepEqual(await claimJob(testJob),[]);
+  await repo.reserveTest(null);
+  await repo.recordTest('mock-cloud-gmail'); // fake provider receipt, no mail adapter
+  await sql('record_test',[testJob,testClaim.claim_token,'mock-cloud-gmail']);
+  const gmailAuthorization = `GMAIL:${identity.editionKey}:${identity.contentManifestDigest}:mock-cloud-gmail`;
+  await sql('approve_gmail',[identity.editionKey,gmailAuthorization]);
+  await repo.approveGmail('mock-cloud-gmail'); // production wiring must make the two approval records atomic
+  const before = await repo.preview();
+  const authorization=dispatchAuthorization(v31Meta,before);
+  const job=(await get('authorize_dispatch',[identity.editionKey,authorization,500,450,50,before.audienceDigest,expires])).authorize_dispatch;
+  const [c]=await claimJob(job);
+  assert.equal(c.approval,authorization);
+  assert.deepEqual(await claimJob(job),[]);
+  await assert.rejects(sql('record_completed_dispatch',[job,c.claim_token]),/dispatch completion not reconciled/);
+  let time=0, last=-Infinity;
+  const seen=new Set(), uniq=new Set();
+  const provider={ sendEmail(payload) {
+    assert.equal(payload.to.length,1); assert.match(payload.to[0],/@example\.test$/);
+    assert.ok(!seen.has(payload.to[0])); assert.ok(!uniq.has(payload.idempotencyKey));
+    assert.ok(time-last>=501); last=time; seen.add(payload.to[0]); uniq.add(payload.idempotencyKey);
+    return {status:'accepted',providerMessageId:`cloud-mock-${seen.size}`};
+  }};
+  const clock={now:()=>time,sleep:async(ms)=>{time+=ms;}};
+  const result=await executeV3Campaign({ input:parseV3Invocation(JSON.stringify({ ...args,action:'dispatch',before,meta:v31Meta,approval:c.approval })),
+    meta:v31Meta,repo,quota:async(count)=>evaluateQuota({usage,count,source:'fixture'}),provider,render,env:v31Env,clock });
+  assert.equal(result.preparedOnce,true); assert.equal(result.sentOnce,true);
+  assert.equal(seen.size,500); assert.equal(calls.prepare_newsletter_campaign_edition_99,1); assert.equal(calls.start_send_newsletter_campaign_edition_99,1);
+  await sql('record_completed_dispatch',[job,c.claim_token]);
+  assert.equal((await db.query(`select state from ${namespace}editions where campaign_key=$1`,[identity.editionKey])).rows[0].state,'completed');
+  assert.equal((await repo.audit()).acceptedCount,500);
+  assert.deepEqual(await claimJob(job),[]);
+  await assert.rejects(sql('record_completed_dispatch',[job,c.claim_token]),/dispatch claim mismatch/);
+});
+
+test("accepted-but-lost provider response stays blocked after simulated 25 hours, with no second POST", async t => {
+  const db=await createDatabase(t,true); await seed(db,3);
+  const candidate=await readFile(new URL('../../docs/newsletter/cloud-control-candidate.sql.template',import.meta.url),'utf8');
+  await db.exec(candidate.replace("do $$ begin raise exception 'CLOUD_CONTROL_CANDIDATE_NOT_FOR_INSTALL'; end; $$;",''));
+  const ns='newsletter_cloud_private.';
+  const q=(name,p)=>db.query(`select * from ${ns}${name}(${p.map((_,i)=>`$${i+1}`).join(',')})`,p);
+  const first=async(name,p)=>(await q(name,p)).rows[0];
+  const expires=new Date(Date.now()+10*60_000).toISOString();
+  const digest=identity.contentManifestDigest, key=identity.editionKey;
+  await q('register_edition',[key,edition,digest,'f'.repeat(40)]);
+  const calls={}; const repo=createV3Repository(localClient(db,calls),edition,identity,V31);
+  const testJob=(await first('authorize_test',[key,`TEST:${key}:${digest}`,expires])).authorize_test;
+  const testClaim=await first('claim_job',[testJob]);
+  await repo.reserveTest(null); await repo.recordTest('mock-receipt');
+  await q('record_test',[testJob,testClaim.claim_token,'mock-receipt']);
+  await q('approve_gmail',[key,`GMAIL:${key}:${digest}:mock-receipt`]); await repo.approveGmail('mock-receipt');
+  const before=await repo.preview(); const authorization=dispatchAuthorization(v31Meta,before);
+  const job=(await first('authorize_dispatch',[key,authorization,3,3,0,before.audienceDigest,expires])).authorize_dispatch;
+  const c=await first('claim_job',[job]); let providerAccepts=0, time=0;
+  const provider={sendEmail(payload) { assert.match(payload.to[0],/@example\.test$/); providerAccepts++; throw new Error('simulated_loss_after_provider_acceptance'); }};
+  const invoke=()=>executeV3Campaign({ input:parseV3Invocation(JSON.stringify({ ...args,action:'dispatch',before,meta:v31Meta,approval:c.approval })),meta:v31Meta,repo,
+    quota:async(count)=>evaluateQuota({usage,count,source:'fixture'}),provider,render,env:v31Env,clock:{now:()=>time,sleep:async(ms)=>{time+=ms;}} });
+  await assert.rejects(invoke(),/provider_connection_unknown_no_retry/);
+  const audit=await repo.audit(); assert.equal(audit.unknownCount,1); assert.equal(providerAccepts,1);
+  // Simulate process loss before the cloud ledger learned the outcome and a restart past the provider's 24h idempotency window.
+  await db.query(`update ${ns}jobs set claimed_at=claimed_at-interval '25 hours',expires_at=expires_at-interval '25 hours' where job_id=$1`,[job]);
+  await db.exec('set role newsletter_cloud_worker');
+  try { assert.deepEqual((await q('claim_job',[job])).rows,[]); } finally { await db.exec('reset role'); }
+  await assert.rejects(q('authorize_dispatch',[key,authorization,3,3,0,before.audienceDigest,expires]),/dispatch authorization rejected/);
+  await q('mark_uncertain',[job,c.claim_token]);
+  assert.deepEqual((await q('claim_job',[job])).rows,[]);
+  assert.equal((await db.query(`select state from ${ns}jobs where job_id=$1`,[job])).rows[0].state,'uncertain');
+  assert.equal(providerAccepts,1);
+  assert.equal((await repo.audit()).unknownCount,1);
+});
