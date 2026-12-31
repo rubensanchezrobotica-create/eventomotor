@@ -4,7 +4,7 @@ import postgres from 'npm:postgres@3.4.8';
 import { buildCloudAdapter, createCloudHandler } from '../../../scripts/newsletter-operator/cloud-worker.mjs';
 import { createCloudResend } from '../../../scripts/newsletter-operator/cloud-resend.mjs';
 
-const required=['NEWSLETTER_CLOUD_DB_URL','NEWSLETTER_CLOUD_DB_CA','NEWSLETTER_CLOUD_WAKE_KEY','NEWSLETTER_CLOUD_RESEND_KEY','NEWSLETTER_CLOUD_QUOTA_POLICY'] as const;
+const required=['NEWSLETTER_CLOUD_DB_URL','NEWSLETTER_CLOUD_DB_CA','NEWSLETTER_CLOUD_WAKE_KEY','NEWSLETTER_CLOUD_RESEND_KEY','NEWSLETTER_CLOUD_QUOTA_POLICY','NEWSLETTER_CLOUD_WORKER_BUILD','NEWSLETTER_CLOUD_CADENCE_POLICY'] as const;
 const values=Object.fromEntries(required.map(k=>[k,Deno.env.get(k)]));
 if(required.some(k=>!values[k]))throw new Error('newsletter_cloud_configuration_missing');
 // Use a dedicated LOGIN member of newsletter_cloud_worker, SSL verification with the service's CA, one connection.
@@ -23,5 +23,6 @@ Deno.serve(async(request)=>{
   }
   try {return await createCloudHandler({adapter:buildCloudAdapter(call),provider:createCloudResend(values.NEWSLETTER_CLOUD_RESEND_KEY),env:{
     NEWSLETTER_CLOUD_WAKE_KEY:values.NEWSLETTER_CLOUD_WAKE_KEY,NEWSLETTER_RESEND_API_KEY:values.NEWSLETTER_CLOUD_RESEND_KEY,NEWSLETTER_V31_POLICY:values.NEWSLETTER_CLOUD_QUOTA_POLICY,
+    NEWSLETTER_CLOUD_WORKER_BUILD:values.NEWSLETTER_CLOUD_WORKER_BUILD,NEWSLETTER_CLOUD_CADENCE_POLICY:values.NEWSLETTER_CLOUD_CADENCE_POLICY,
   }})(request);}finally{await sql.end({timeout:2}).catch(()=>{});}
 });

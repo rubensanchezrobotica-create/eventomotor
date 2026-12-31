@@ -4,12 +4,12 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { validateAudit } from './core.mjs';
 import { V3_TIMING } from '../../lib/newsletter/capacity-policy.mjs';
+import { validCloudRecipient } from './cloud-resend.mjs';
 
 const FROM='La Agenda Motor · EventoMotor <agenda@news.eventomotor.com>';
 const REPLY='info@eventomotor.com';
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const hash=/^[a-f0-9]{64}$/;
-const validEmail=/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 const sha=(v)=>createHash('sha256').update(v,'utf8').digest('hex');
 const validCount=(v)=>Number.isInteger(v)&&v>=0&&v<=2000;
 const stop=(v)=>{throw new Error(v);};
@@ -58,7 +58,7 @@ export async function executeCloudSlice({ jobId,sliceToken,meta,repo,provider,re
       if(!claim||claim.campaignId!==lease.campaignId||claim.attemptCount!==1||
         ![claim.deliveryId,claim.claimId,claim.subscriberId].every(v=>uuid.test(v??''))||
         claim.idempotencyKey!==`newsletter/${lease.campaignId}/${claim.deliveryId}/1`||!['national','madrid'].includes(claim.contentVariant)||
-        typeof claim.recipientEmail!=='string'||claim.recipientEmail.length>254||claim.recipientEmail!==claim.recipientEmail.toLowerCase()||!validEmail.test(claim.recipientEmail)) stop('cloud_claim_invalid');
+        !validCloudRecipient(claim.recipientEmail)) stop('cloud_claim_invalid');
       const unsubscribe=`https://www.eventomotor.com/newsletter/unsubscribe?token=${token}`;
       const message=render(claim.contentVariant,unsubscribe);
       if(!message?.html?.includes(unsubscribe)||!message?.text?.includes(unsubscribe)) stop('cloud_render_invalid');

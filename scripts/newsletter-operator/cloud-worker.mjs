@@ -5,6 +5,7 @@ import { validatePreview,requireFreshPreview } from './core.mjs';
 import { dispatchScope,sameAudience } from './v31-contract.mjs';
 import { inspectOperatorQuota,budgetBufferFor } from './v31-quota.mjs';
 import { executeCloudSlice } from './cloud-slice.mjs';
+import { V3_TIMING } from '../../lib/newsletter/capacity-policy.mjs';
 const ROOT='https://www.eventomotor.com';
 const FROM='La Agenda Motor · EventoMotor <agenda@news.eventomotor.com>',REPLY='info@eventomotor.com';
 const TEST_TO='rubensanchezrobotica@gmail.com';
@@ -12,6 +13,32 @@ const TEST_UNSUB=`${ROOT}/newsletter/unsubscribe?token=cloud-test-only-not-a-sub
 const hash=(v)=>createHash('sha256').update(v).digest('hex');
 const hex=/^[a-f0-9]{64}$/; const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const bad=()=>{throw new Error('cloud_seal_invalid');};
+const maxWakeBytes=2048;
+// An isolated mock or successful CI is not evidence that the one-minute hosted scheduler can
+// complete a real-sized campaign. A reviewed staged fake-send run must cover the approved size.
+export function assessCloudCadence(env,count,now=Date.now()) {
+  const blocked=()=>{throw Error('cloud_staging_cadence_not_verified');};
+  let p;try{p=JSON.parse(env.NEWSLETTER_CLOUD_CADENCE_POLICY??'null');}catch{blocked();}
+  const measured=Date.parse(p?.measuredAt??'');
+  if(p?.schema!=='newsletter-cloud-cadence-v1'||!(/^[a-f0-9]{40}$/).test(env.NEWSLETTER_CLOUD_WORKER_BUILD??'')||p.workerBuild!==env.NEWSLETTER_CLOUD_WORKER_BUILD||
+     !(/^[A-Za-z0-9_.-]{1,120}$/).test(p.stageRunId??'')||!Number.isFinite(measured)||!Number.isFinite(now)||measured>now||now-measured>30*86400_000||
+     !Number.isSafeInteger(count)||count<1||count>2000||!Number.isSafeInteger(p.testedRecipients)||p.testedRecipients<count||p.testedRecipients>2000||
+     !Number.isSafeInteger(p.minFullSliceRecipients)||p.minFullSliceRecipients<1||p.minFullSliceRecipients>20||p.minFullSliceRecipients>p.testedRecipients||
+     !Number.isSafeInteger(p.maxWakeGapMs)||p.maxWakeGapMs<60000||p.maxWakeGapMs>V3_TIMING.softTimeoutMs)blocked();
+  // One wake gap for first post-start slice, a full gap per conservative slice, 90s for
+  // final slice, and a five-minute safety margin. Observed cadence is not a delivery guarantee.
+  const estimatedMs=Math.ceil(count/p.minFullSliceRecipients)*p.maxWakeGapMs+90000+5*60000;
+  if(estimatedMs>V3_TIMING.softTimeoutMs)blocked();
+  return {estimatedMs,stageRunId:p.stageRunId,maxVerifiedRecipients:p.testedRecipients};
+}
+async function readWakeBody(request) {
+  const length=request.headers.get('content-length');
+  if(length!==null&&(!/^\d+$/.test(length)||Number(length)>maxWakeBytes))throw Error('cloud_wake_size');
+  const reader=request.body?.getReader();if(!reader)throw Error('cloud_wake_body_missing');
+  const decoder=new TextDecoder('utf-8',{fatal:true});let raw='',size=0;
+  try {for(;;){const c=await reader.read();if(c.done)break;size+=c.value.byteLength;if(size>maxWakeBytes)throw Error('cloud_wake_size');raw+=decoder.decode(c.value,{stream:true});}raw+=decoder.decode();return JSON.parse(raw);}
+  finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+}
 function exactly(s,needle){return typeof s==='string'&&s.split(needle).length===2;}
 function normalize(v){return v.replace(/\r\n?/g,'\n');}
 const safeHeader=(s)=>typeof s==='string'&&s.length>=1&&s.length<=200&&!/[\r\n\u0000-\u001f]/.test(s)&&!s.startsWith('[PRUEBA]');
@@ -91,7 +118,7 @@ export function createCloudHandler({adapter,provider,env,fetchImpl=globalThis.fe
   function validKey(s){const k=env.NEWSLETTER_CLOUD_WAKE_KEY;return typeof k==='string'&&/^[A-Za-z0-9_-]{43}$/.test(k)&&typeof s==='string'&&/^[A-Za-z0-9_-]{43}$/.test(s)&&timingSafeEqual(Buffer.from(s),Buffer.from(k));}
   return async request=>{
     if(request.method!=='POST'||!validKey(request.headers.get('x-newsletter-wake')))return new Response(null,{status:403});
-    let body;try{if(Number(request.headers.get('content-length'))>2048)return new Response(null,{status:400});const raw=await request.text();if(raw.length>2048)return new Response(null,{status:400});body=JSON.parse(raw);}catch{return new Response(null,{status:400});}
+    let body;try{body=await readWakeBody(request);}catch{return new Response(null,{status:400});}
     if(!uuid.test(body?.jobId??'')||!/^[A-Za-z0-9_-]{43}$/.test(body?.nonce??'')||Object.keys(body).sort().join(',')!=='jobId,nonce')return new Response(null,{status:400});
     let job;try{job=await adapter.takeWake(body.jobId,body.nonce);}catch{return Response.json({state:'audit_only'},{status:503});}
     if(!job)return new Response(null,{status:204}); // duplicate/expired wake never starts work
@@ -105,7 +132,7 @@ export function createCloudHandler({adapter,provider,env,fetchImpl=globalThis.fe
       if(job.phase==='test'&&job.approval!==`TEST:${meta.campaignKey}:${meta.identity.contentManifestDigest}`)bad();
       await checkPublication(meta,fetchImpl);
       const before=validatePreview(await adapter.preview(id,t,job.phase,meta),meta);requireFreshPreview(before);
-      if(job.phase==='dispatch'){const scope=dispatchScope(meta,job.approval);if(scope.eligibleCount!==before.eligibleCount||!sameAudience(scope,before))throw Error('cloud_audience_changed');}
+      if(job.phase==='dispatch'){const scope=dispatchScope(meta,job.approval);if(scope.eligibleCount!==before.eligibleCount||!sameAudience(scope,before))throw Error('cloud_audience_changed');assessCloudCadence(env,before.eligibleCount,clock.now());}
       const count=job.phase==='test'?1:before.eligibleCount;
       const quota=await inspectOperatorQuota({meta,count,budget:()=>adapter.budget(id,t,job.phase),env,fetchImpl});
       if(quota.status!=='ready')throw Error('cloud_quota_blocked');
