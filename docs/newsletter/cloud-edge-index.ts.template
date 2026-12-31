@@ -1,0 +1,27 @@
+// REVIEW CANDIDATE. Do not deploy until the draft PR, scoped role and provider configuration pass isolated runtime QA.
+// This entrypoint never accesses the project service_role or accepts an email address, subject, digest or audience in the HTTP request.
+import postgres from 'npm:postgres@3.4.8';
+import { buildCloudAdapter, createCloudHandler } from '../../../scripts/newsletter-operator/cloud-worker.mjs';
+import { createCloudResend } from '../../../scripts/newsletter-operator/cloud-resend.mjs';
+
+const required=['NEWSLETTER_CLOUD_DB_URL','NEWSLETTER_CLOUD_DB_CA','NEWSLETTER_CLOUD_WAKE_KEY','NEWSLETTER_CLOUD_RESEND_KEY','NEWSLETTER_CLOUD_QUOTA_POLICY'] as const;
+const values=Object.fromEntries(required.map(k=>[k,Deno.env.get(k)]));
+if(required.some(k=>!values[k]))throw new Error('newsletter_cloud_configuration_missing');
+// Use a dedicated LOGIN member of newsletter_cloud_worker, SSL verification with the service's CA, one connection.
+// Scope and absence of inherited privileges need independent administrative verification before enabling this candidate.
+const functions: Record<string,number>={take_wake:2,worker_content:3,worker_preview:6,worker_budget:3,test_reserve:3,test_accept:3,start_dispatch:8,
+  mark_uncertain:2,require_slice:2,audit_slice:2,claim_slice_delivery:4,record_slice_delivery:6,checkpoint_slice:4,halt_slice:2};
+// One short-lived session-pooler connection per invocation; no shared/pipelined calls across requests.
+Deno.serve(async(request)=>{
+  const sql=postgres(values.NEWSLETTER_CLOUD_DB_URL!,{max:1,prepare:false,idle_timeout:3,connect_timeout:5,
+    ssl:{rejectUnauthorized:true,ca:values.NEWSLETTER_CLOUD_DB_CA},connection:{statement_timeout:15000}});
+  async function call(name:string,params:unknown[]){
+    if(!Object.hasOwn(functions,name)||params.length!==functions[name])throw Error('cloud_db_rpc_unavailable');
+    const query=`select newsletter_cloud_private.${name}(${params.map((_,i)=>`$${i+1}`).join(',')}) as value`;
+    try {const rows=await sql.unsafe(query,params as never[]);if(rows.length!==1)throw Error();return rows[0].value;}
+    catch {throw Error('cloud_db_rpc_result_uncertain');}
+  }
+  try {return await createCloudHandler({adapter:buildCloudAdapter(call),provider:createCloudResend(values.NEWSLETTER_CLOUD_RESEND_KEY),env:{
+    NEWSLETTER_CLOUD_WAKE_KEY:values.NEWSLETTER_CLOUD_WAKE_KEY,NEWSLETTER_RESEND_API_KEY:values.NEWSLETTER_CLOUD_RESEND_KEY,NEWSLETTER_V31_POLICY:values.NEWSLETTER_CLOUD_QUOTA_POLICY,
+  }})(request);}finally{await sql.end({timeout:2}).catch(()=>{});}
+});

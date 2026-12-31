@@ -1,0 +1,68 @@
+-- REVIEW CANDIDATE. Abort by default. Requires the reviewed private V3.2 functions.
+-- No credentials, real endpoint or scheduled jobs until the explicit activation review.
+begin;
+do $$ begin raise exception 'CLOUD_WAKE_CANDIDATE_NOT_FOR_INSTALL'; end; $$;
+
+-- To be provided only in a separately approved activation, after verifying the exact project and deployed function:
+-- Vault names newsletter_cloud_wake_url and newsletter_cloud_wake_key refer ONLY to the worker endpoint
+-- and a 43-character application wake key, NEVER a Supabase service role or a Resend API key.
+-- pg_net's pending request queue contains the request body/headers; the wake key and nonce are intentionally
+-- limited to invoking an already approved exact job, not granting permission to read contact data or mail.
+create function newsletter_cloud_private.kick_approved_job(p_job uuid)
+returns bigint language plpgsql security definer set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype; nonce text; url text; wake_key text; request_id bigint;
+begin
+  select * into j from newsletter_cloud_private.jobs q where q.job_id=p_job for update;
+  if not found or j.state in ('complete','uncertain') then return null; end if;
+  if j.state='running' and j.phase='dispatch' and j.step_state is not distinct from 'ready' and j.job_deadline<=pg_catalog.clock_timestamp()+interval '60 seconds' then
+    perform newsletter_cloud_private.mark_uncertain(p_job,j.claim_token); return null;
+  end if;
+  if j.state='queued' and j.expires_at<=pg_catalog.clock_timestamp() then
+    update newsletter_cloud_private.jobs q set state='uncertain' where q.job_id=p_job;
+    update newsletter_cloud_private.editions e set state='uncertain' where e.campaign_key=j.campaign_key; return null;
+  end if;
+  if j.state='running' and j.step_state='leased' and j.slice_deadline<=pg_catalog.clock_timestamp() then
+    perform newsletter_cloud_private.mark_uncertain(p_job,j.claim_token); return null;
+  end if;
+  if j.state='running' and j.step_state is null and j.claimed_at<=pg_catalog.clock_timestamp()-interval '7 minutes' then
+    perform newsletter_cloud_private.mark_uncertain(p_job,j.claim_token); return null;
+  end if;
+  if not(j.state='queued' or (j.state='running' and j.phase='dispatch' and j.step_state is not distinct from 'ready')) then return null; end if;
+  if j.wake_hash is not null and j.wake_expires>pg_catalog.clock_timestamp() then return null; end if;
+  select decrypted_secret into strict url from vault.decrypted_secrets where name='newsletter_cloud_wake_url';
+  select decrypted_secret into strict wake_key from vault.decrypted_secrets where name='newsletter_cloud_wake_key';
+  -- Replace this exact project-specific guard in a reviewed activation artifact, never derive endpoint from a user URL.
+  if url is distinct from 'https://PROJECT-REFERENCE.supabase.co/functions/v1/newsletter-cloud' or wake_key !~ '^[A-Za-z0-9_-]{43}$' then raise exception 'cloud wake setup not approved'; end if;
+  -- The SHA-256 of concatenated independent UUIDs supplies 256 bits of token material; only the hash is retained in jobs.
+  nonce:=rtrim(translate(pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.gen_random_uuid()::text||pg_catalog.gen_random_uuid()::text,'UTF8')),'base64'),'+/','-_'),'=');
+  perform newsletter_cloud_private.arm_wake(p_job,nonce);
+  select net.http_post(url:=url,headers:=pg_catalog.jsonb_build_object('Content-Type','application/json','x-newsletter-wake',wake_key),
+    body:=pg_catalog.jsonb_build_object('jobId',p_job,'nonce',nonce),timeout_milliseconds:=120000) into request_id;
+  return request_id;
+end; $$;
+revoke all on function newsletter_cloud_private.kick_approved_job(uuid) from public, anon, authenticated, service_role, newsletter_cloud_worker;
+-- Schedules are created only by the separately approved administrative invocation, not by migration.
+alter table newsletter_cloud_private.jobs add column cron_job_id bigint unique;
+create function newsletter_cloud_private.run_scheduled_job(p_job uuid)
+returns void language plpgsql security definer set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype;
+begin
+  perform newsletter_cloud_private.kick_approved_job(p_job);
+  select * into strict j from newsletter_cloud_private.jobs q where q.job_id=p_job;
+  if j.state in ('complete','uncertain') and j.cron_job_id is not null then
+    perform cron.unschedule(j.cron_job_id);
+  end if;
+end; $$;
+create function newsletter_cloud_private.schedule_approved_job(p_job uuid)
+returns bigint language plpgsql set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype; cid bigint;
+begin
+  select * into strict j from newsletter_cloud_private.jobs q where q.job_id=p_job for update;
+  if j.phase<>'dispatch' or j.state<>'queued' or j.cron_job_id is not null or j.expires_at<=pg_catalog.clock_timestamp() then raise exception 'cloud scheduler not authorized'; end if;
+  cid:=cron.schedule('newsletter-cloud-'||p_job::text,'* * * * *',pg_catalog.format('select newsletter_cloud_private.run_scheduled_job(%L::uuid)',p_job));
+  update newsletter_cloud_private.jobs q set cron_job_id=cid where q.job_id=p_job;
+  perform newsletter_cloud_private.kick_approved_job(p_job);
+  return cid;
+end; $$;
+revoke all on function newsletter_cloud_private.run_scheduled_job(uuid),newsletter_cloud_private.schedule_approved_job(uuid) from public, anon, authenticated, service_role, newsletter_cloud_worker;
+commit;

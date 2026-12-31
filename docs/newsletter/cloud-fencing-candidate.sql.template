@@ -1,0 +1,391 @@
+-- V3.2 phase B review artifact. Must not be installed as checked in.
+-- Requires the reviewed phase A and V3.1 guard. No real provider or scheduler is configured.
+begin;
+do $$ begin raise exception 'CLOUD_FENCING_CANDIDATE_NOT_FOR_INSTALL'; end; $$;
+
+alter table newsletter_cloud_private.editions add constraint cloud_edition_number_unique unique(edition);
+alter table newsletter_cloud_private.jobs
+  add column wake_hash text,
+  add column wake_expires timestamptz,
+  add column campaign_id uuid,
+  add column frozen_at timestamptz,
+  add column step_state text check(step_state in ('ready','leased','completed')),
+  add column slice_token uuid unique,
+  add column slice_invoked boolean not null default false,
+  add column slice_deadline timestamptz,
+  add column job_deadline timestamptz,
+  add column next_post_at timestamptz,
+  add column interval_ms integer check(interval_ms>=501),
+  add column slice_base integer,
+  add column slice_limit integer check(slice_limit between 1 and 20),
+  add column slice_claims integer not null default 0;
+
+-- All mutations of cloud-owned campaigns, even via historical public RPCs/role,
+-- require a private, unguessable job token. A new role alone is not protection:
+-- the service_role still exists. Do not expose this token as a public approval.
+create function newsletter_cloud_private.require_write_fence(p_key text,p_kind text)
+returns void language plpgsql security definer set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype; v newsletter_cloud_private.editions%rowtype;
+  tok text:=pg_catalog.current_setting('newsletter_cloud.job_token',true);
+begin
+  -- Serialize cloud registration and any old campaign insert for this key.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_key, 827203102));
+  select * into v from newsletter_cloud_private.editions e where e.campaign_key=p_key;
+  if not found then return; end if; -- no change to legacy editions
+  if tok is null or tok='' then raise exception 'cloud edition write fence'; end if;
+  select * into j from newsletter_cloud_private.jobs q where q.campaign_key=p_key and q.claim_token::text=tok;
+  if not found then raise exception 'cloud edition write fence'; end if;
+  if p_kind='journal' and j.phase='test' and (
+      (j.state='running' and v.state='test_running') or (j.state='complete' and v.state='gmail_approved')) then return; end if;
+  if j.state='running' and j.phase='dispatch' and v.state='dispatch_running' then return; end if;
+  raise exception 'cloud edition write fence';
+end; $$;
+
+-- Replaces only the candidate register function, not any historical operator code.
+create or replace function newsletter_cloud_private.register_edition(p_key text,p_edition integer,p_digest text,p_commit text)
+returns void language plpgsql set search_path='' as $$
+begin
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_key,827203102));
+  if exists(select 1 from public.newsletter_campaigns c where c.edition_key=p_key) then raise exception 'existing campaign cannot be moved to cloud'; end if;
+  if p_key !~ '^agenda_motor_20[0-9]{2}_[0-9]{2}_[0-9]{2}$' or replace(substr(p_key,14),'_','-')::date < (pg_catalog.clock_timestamp() at time zone 'Europe/Madrid')::date then raise exception 'historical cloud edition rejected'; end if;
+  insert into newsletter_cloud_private.editions(campaign_key,edition,digest,source_commit) values(p_key,p_edition,p_digest,p_commit);
+end; $$;
+
+create function newsletter_cloud_private.campaign_fence_trigger()
+returns trigger language plpgsql security definer set search_path='' as $$
+begin
+  if tg_op in ('UPDATE','DELETE') then perform newsletter_cloud_private.require_write_fence(old.edition_key,'campaign'); end if;
+  if tg_op in ('INSERT','UPDATE') then perform newsletter_cloud_private.require_write_fence(new.edition_key,'campaign'); return new; end if;
+  return old;
+end; $$;
+create function newsletter_cloud_private.delivery_fence_trigger()
+returns trigger language plpgsql security definer set search_path='' as $$
+declare k text;
+begin
+  if tg_op in ('UPDATE','DELETE') then
+    select edition_key into strict k from public.newsletter_campaigns where id=old.campaign_id;
+    perform newsletter_cloud_private.require_write_fence(k,'delivery');
+  end if;
+  if tg_op in ('INSERT','UPDATE') then
+    select edition_key into strict k from public.newsletter_campaigns where id=new.campaign_id;
+    perform newsletter_cloud_private.require_write_fence(k,'delivery'); return new;
+  end if;
+  return old;
+end; $$;
+create function newsletter_cloud_private.journal_fence_trigger()
+returns trigger language plpgsql security definer set search_path='' as $$
+begin
+  if tg_op in ('UPDATE','DELETE') then perform newsletter_cloud_private.require_write_fence(old.edition_key,'journal'); end if;
+  if tg_op in ('INSERT','UPDATE') then perform newsletter_cloud_private.require_write_fence(new.edition_key,'journal'); return new; end if;
+  return old;
+end; $$;
+create trigger cloud_campaign_fence before insert or update or delete on public.newsletter_campaigns
+for each row execute function newsletter_cloud_private.campaign_fence_trigger();
+create trigger cloud_delivery_fence before insert or update or delete on public.newsletter_campaign_deliveries
+for each row execute function newsletter_cloud_private.delivery_fence_trigger();
+create trigger cloud_journal_fence before insert or update or delete on newsletter_operator_private.workflow
+for each row execute function newsletter_cloud_private.journal_fence_trigger();
+
+create function newsletter_cloud_private.running_job(p_job uuid,p_token uuid,p_phase text)
+returns newsletter_cloud_private.jobs language plpgsql security definer set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype;
+begin
+  select * into strict j from newsletter_cloud_private.jobs q where q.job_id=p_job for update;
+  if j.state<>'running' or j.phase<>p_phase or p_token is null or j.claim_token is distinct from p_token then raise exception 'cloud job claim mismatch'; end if;
+  return j;
+end; $$;
+
+create function newsletter_cloud_private.test_reserve(p_job uuid,p_token uuid,p_buffer integer)
+returns void language plpgsql security definer set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype; v newsletter_cloud_private.editions%rowtype;
+begin
+  j:=newsletter_cloud_private.running_job(p_job,p_token,'test');
+  if j.expires_at<=pg_catalog.clock_timestamp() then raise exception 'cloud test approval expired'; end if;
+  select * into strict v from newsletter_cloud_private.editions e where e.campaign_key=j.campaign_key;
+  perform pg_catalog.set_config('newsletter_cloud.job_token',p_token::text,true);
+  perform public.newsletter_operator_v31('reserve-test',v.campaign_key,v.digest,null,p_buffer);
+end; $$;
+create function newsletter_cloud_private.test_accept(p_job uuid,p_token uuid,p_receipt text)
+returns void language plpgsql security definer set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype; v newsletter_cloud_private.editions%rowtype;
+begin
+  j:=newsletter_cloud_private.running_job(p_job,p_token,'test');
+  select * into strict v from newsletter_cloud_private.editions e where e.campaign_key=j.campaign_key;
+  perform pg_catalog.set_config('newsletter_cloud.job_token',p_token::text,true);
+  perform public.newsletter_operator_v31('record-test',v.campaign_key,v.digest,p_receipt,null);
+  perform newsletter_cloud_private.record_test(p_job,p_token,p_receipt);
+end; $$;
+-- Admin-only, both approval journals change or both roll back.
+create function newsletter_cloud_private.approve_gmail_atomic(p_key text,p_approval text)
+returns void language plpgsql set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype; v newsletter_cloud_private.editions%rowtype;
+begin
+  perform newsletter_cloud_private.approve_gmail(p_key,p_approval);
+  select * into strict v from newsletter_cloud_private.editions e where e.campaign_key=p_key;
+  select * into strict j from newsletter_cloud_private.jobs q where q.campaign_key=p_key and q.phase='test' and q.state='complete';
+  perform pg_catalog.set_config('newsletter_cloud.job_token',j.claim_token::text,true);
+  perform public.newsletter_operator_v31('approve-gmail',v.campaign_key,v.digest,v.receipt,null);
+end; $$;
+
+-- These functions are not callable by the worker directly; validate the mapped V3.1 audit.
+create function newsletter_cloud_private.audit_json(p_job uuid)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype; v newsletter_cloud_private.editions%rowtype; c public.newsletter_campaigns%rowtype; a record;
+begin
+  select * into strict j from newsletter_cloud_private.jobs q where q.job_id=p_job;
+  select * into strict v from newsletter_cloud_private.editions e where e.campaign_key=j.campaign_key;
+  select * into strict c from public.newsletter_campaigns cs where cs.edition_key=v.campaign_key;
+  if c.content_manifest_digest is distinct from v.digest then raise exception 'cloud sealed campaign mismatch'; end if;
+  execute pg_catalog.format('select * from public.%I($1,$2,$3,$4,$5)','audit_newsletter_campaign_edition_'||v.edition)
+    into strict a using v.campaign_key,c.subject,c.html_sha256,c.text_sha256,v.digest;
+  return pg_catalog.to_jsonb(a);
+end; $$;
+create function newsletter_cloud_private.clean_audit(p_job uuid,p_base integer)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype; v newsletter_cloud_private.editions%rowtype; a jsonb;
+begin
+  select * into strict j from newsletter_cloud_private.jobs q where q.job_id=p_job;
+  select * into strict v from newsletter_cloud_private.editions e where e.campaign_key=j.campaign_key;
+  a:=newsletter_cloud_private.audit_json(p_job);
+  if (a->>'campaign_id')::uuid is distinct from j.campaign_id or (a->>'audience_frozen_at')::timestamptz is distinct from j.frozen_at
+    or a->>'audience_digest' is distinct from v.approved_audience_digest
+    or (a->>'delivery_count')::integer is distinct from v.approved_count
+    or (a->>'national_count')::integer is distinct from v.approved_national
+    or (a->>'madrid_count')::integer is distinct from v.approved_madrid
+    or (a->>'accepted_count')::integer is distinct from p_base
+    or (a->>'prepared_count')::integer is distinct from v.approved_count-p_base
+    or (a->>'sending_count')::integer is distinct from 0 or (a->>'failed_count')::integer is distinct from 0
+    or (a->>'unknown_count')::integer is distinct from 0 or (a->>'duplicate_subscriber_count')::integer is distinct from 0
+    or (a->>'duplicate_email_count')::integer is distinct from 0 or (a->>'invalid_variant_count')::integer is distinct from 0
+    or a->>'capacity_policy_version' is distinct from 'newsletter-v3' or (a->>'max_recipients')::integer is distinct from 2000
+    or a->>'campaign_status' is distinct from (case when p_base=v.approved_count then 'completed' else 'sending' end)
+  then raise exception 'cloud audit not clean'; end if;
+  return a;
+end; $$;
+
+-- Call only after a fresh quota result and verified published content; the worker's entrypoint must enforce both.
+-- PREPARE and start are coupled in one transaction. Retry of this function is always blocked (even if no POST yet).
+create function newsletter_cloud_private.start_dispatch(p_job uuid,p_token uuid,p_subject text,p_html text,p_text text,p_buffer integer,p_interval_ms integer,p_rate_window_ms integer)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype; v newsletter_cloud_private.editions%rowtype; a record; f record;
+begin
+  j:=newsletter_cloud_private.running_job(p_job,p_token,'dispatch');
+  select * into strict v from newsletter_cloud_private.editions e where e.campaign_key=j.campaign_key;
+  if j.expires_at<=pg_catalog.clock_timestamp() or j.step_state is not null or j.campaign_id is not null or p_interval_ms is null or p_interval_ms<501
+    or p_rate_window_ms is null or p_rate_window_ms not between 1 and 60000 or p_buffer<0 or p_buffer>=12000 then
+    raise exception 'cloud dispatch start blocked'; end if;
+  -- Same ordering as the legacy V3.1 journal: budget lock before campaign fence.
+  perform pg_catalog.pg_advisory_xact_lock(827203101);
+  perform pg_catalog.set_config('newsletter_cloud.job_token',p_token::text,true);
+  execute pg_catalog.format('select * from public.%I($1,$2,$3,$4,$5,$6,$7,$8,$9)','prepare_newsletter_campaign_edition_'||v.edition)
+    into strict f using v.campaign_key,p_subject,p_html,p_text,v.digest,v.approved_count,v.approved_national,v.approved_madrid,v.approved_audience_digest;
+  if f.campaign_status<>'prepared' or f.eligible_count<>v.approved_count or f.audience_digest is distinct from v.approved_audience_digest then raise exception 'cloud snapshot freeze mismatch'; end if;
+  execute pg_catalog.format('select * from public.%I($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)','start_send_newsletter_campaign_edition_'||v.edition)
+    into strict a using v.campaign_key,p_subject,p_html,p_text,v.digest,f.campaign_id,v.approved_count,v.approved_national,v.approved_madrid,v.approved_audience_digest,p_buffer;
+  if a.campaign_status<>'sending' or a.campaign_id is distinct from f.campaign_id or a.audience_frozen_at is distinct from f.audience_frozen_at then raise exception 'cloud start mismatch'; end if;
+  update newsletter_cloud_private.jobs q set campaign_id=a.campaign_id,frozen_at=a.audience_frozen_at,step_state='ready',
+    slice_base=0,job_deadline=pg_catalog.clock_timestamp()+interval '118 minutes',interval_ms=p_interval_ms,
+    next_post_at=pg_catalog.clock_timestamp()+p_rate_window_ms*interval '1 millisecond' where q.job_id=p_job;
+  return newsletter_cloud_private.clean_audit(p_job,0);
+end; $$;
+
+create function newsletter_cloud_private.issue_slice(p_job uuid)
+returns uuid language plpgsql security definer set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype; v newsletter_cloud_private.editions%rowtype; token uuid;
+begin
+  select * into j from newsletter_cloud_private.jobs q where q.job_id=p_job for update;
+  if not found or j.state<>'running' or j.phase<>'dispatch' or j.step_state is distinct from 'ready' then return null; end if;
+  if j.job_deadline<=pg_catalog.clock_timestamp()+interval '60 seconds' then raise exception 'cloud dispatch deadline'; end if;
+  select * into strict v from newsletter_cloud_private.editions e where e.campaign_key=j.campaign_key;
+  perform newsletter_cloud_private.clean_audit(p_job,j.slice_base);
+  token:=pg_catalog.gen_random_uuid();
+  update newsletter_cloud_private.jobs q set step_state='leased',slice_token=token,slice_invoked=false,slice_claims=0,
+    slice_limit=least(20,v.approved_count-j.slice_base),slice_deadline=least(j.job_deadline,pg_catalog.clock_timestamp()+interval '90 seconds') where q.job_id=p_job;
+  return token;
+end; $$;
+create function newsletter_cloud_private.slice_job(p_job uuid,p_slice uuid,p_must_be_invoked boolean)
+returns newsletter_cloud_private.jobs language plpgsql security definer set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype;
+begin
+  select * into strict j from newsletter_cloud_private.jobs q where q.job_id=p_job for update;
+  if j.state<>'running' or j.phase<>'dispatch' or j.step_state is distinct from 'leased' or p_slice is null or j.slice_token is distinct from p_slice
+    or j.slice_invoked<>p_must_be_invoked or j.slice_deadline<=pg_catalog.clock_timestamp() then raise exception 'cloud slice unavailable or consumed'; end if;
+  return j;
+end; $$;
+create function newsletter_cloud_private.require_slice(p_job uuid,p_slice uuid)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype; v newsletter_cloud_private.editions%rowtype;
+begin
+  j:=newsletter_cloud_private.slice_job(p_job,p_slice,false);
+  select * into strict v from newsletter_cloud_private.editions e where e.campaign_key=j.campaign_key;
+  update newsletter_cloud_private.jobs q set slice_invoked=true where q.job_id=p_job;
+  return pg_catalog.jsonb_build_object('jobId',p_job,'sliceToken',p_slice,'campaignKey',v.campaign_key,'digest',v.digest,
+    'audienceDigest',v.approved_audience_digest,'campaignId',j.campaign_id,'frozenAt',j.frozen_at,'total',v.approved_count,
+    'national',v.approved_national,'madrid',v.approved_madrid,'baseAccepted',j.slice_base,'maxNew',j.slice_limit,
+    'intervalMs',j.interval_ms,'nextPostNotBefore',floor(extract(epoch from j.next_post_at)*1000),
+    'jobDeadline',floor(extract(epoch from j.job_deadline)*1000),'sliceDeadline',floor(extract(epoch from j.slice_deadline)*1000));
+end; $$;
+create function newsletter_cloud_private.audit_slice(p_job uuid,p_slice uuid)
+returns jsonb language plpgsql security definer set search_path='' as $$
+begin
+  perform newsletter_cloud_private.slice_job(p_job,p_slice,true);
+  return newsletter_cloud_private.audit_json(p_job);
+end; $$;
+create function newsletter_cloud_private.claim_slice_delivery(p_job uuid,p_slice uuid,p_campaign uuid,p_token_hash text)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype; v newsletter_cloud_private.editions%rowtype; c record;
+begin
+  j:=newsletter_cloud_private.slice_job(p_job,p_slice,true);
+  select * into strict v from newsletter_cloud_private.editions e where e.campaign_key=j.campaign_key;
+  if p_campaign is distinct from j.campaign_id or j.slice_claims>=j.slice_limit or pg_catalog.clock_timestamp()<j.next_post_at
+    or j.slice_deadline<=pg_catalog.clock_timestamp()+interval '40 seconds' then raise exception 'cloud slice claim gate'; end if;
+  -- Full audience audit at slice boundaries, not N full catalog scans per individual POST.
+  -- The edition claim itself checks the reserved recipient hash and live consent.
+  if exists(select 1 from public.newsletter_campaign_deliveries d where d.campaign_id=j.campaign_id and d.status in ('sending','failed','unknown'))
+    or not exists(select 1 from public.newsletter_campaigns cs where cs.id=j.campaign_id and cs.status='sending')
+    then raise exception 'cloud prior claim unavailable'; end if;
+  perform pg_catalog.set_config('newsletter_cloud.job_token',j.claim_token::text,true);
+  execute pg_catalog.format('select * from public.%I($1,$2)','claim_newsletter_campaign_delivery_edition_'||v.edition) into c using p_campaign,p_token_hash;
+  if c.delivery_id is null or c.attempt_count<>1 then raise exception 'cloud claim unavailable'; end if;
+  update newsletter_cloud_private.jobs q set slice_claims=slice_claims+1,next_post_at=pg_catalog.clock_timestamp()+j.interval_ms*interval '1 millisecond' where q.job_id=p_job;
+  return pg_catalog.to_jsonb(c);
+end; $$;
+
+create function newsletter_cloud_private.record_slice_delivery(p_job uuid,p_slice uuid,p_delivery uuid,p_claim uuid,p_status text,p_value text)
+returns void language plpgsql security definer set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype; c public.newsletter_campaign_deliveries%rowtype; o record;
+begin
+  j:=newsletter_cloud_private.slice_job(p_job,p_slice,true);
+  select * into strict c from public.newsletter_campaign_deliveries d where d.id=p_delivery for update;
+  if c.campaign_id is distinct from j.campaign_id or c.claim_id is distinct from p_claim or c.status<>'sending' or c.attempt_count<>1 then raise exception 'cloud delivery result mismatch'; end if;
+  perform pg_catalog.set_config('newsletter_cloud.job_token',j.claim_token::text,true);
+  if p_status='accepted' then select * into strict o from public.record_newsletter_campaign_delivery_accepted(p_delivery,p_claim,p_value,pg_catalog.clock_timestamp());
+  elsif p_status='failed' then select * into strict o from public.record_newsletter_campaign_delivery_failed(p_delivery,p_claim,p_value,false,pg_catalog.clock_timestamp());
+  elsif p_status='unknown' then select * into strict o from public.record_newsletter_campaign_delivery_unknown(p_delivery,p_claim,p_value,pg_catalog.clock_timestamp());
+  else raise exception 'invalid cloud delivery result'; end if;
+  if o.outcome<>'recorded' then raise exception 'cloud persistence uncertain'; end if;
+end; $$;
+create function newsletter_cloud_private.checkpoint_slice(p_job uuid,p_slice uuid,p_accepted integer,p_next_ms bigint)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype; v newsletter_cloud_private.editions%rowtype; new_state text;
+begin
+  j:=newsletter_cloud_private.slice_job(p_job,p_slice,true);
+  select * into strict v from newsletter_cloud_private.editions e where e.campaign_key=j.campaign_key;
+  if j.slice_claims<1 or p_accepted is distinct from j.slice_base+j.slice_claims or p_accepted>v.approved_count or p_next_ms is null then raise exception 'cloud checkpoint count mismatch'; end if;
+  perform newsletter_cloud_private.clean_audit(p_job,p_accepted);
+  new_state:=case when p_accepted=v.approved_count then 'completed' else 'ready' end;
+  update newsletter_cloud_private.jobs q set step_state=new_state,slice_base=p_accepted,
+    next_post_at=greatest(j.next_post_at,pg_catalog.to_timestamp(p_next_ms/1000.0),pg_catalog.clock_timestamp()+j.interval_ms*interval '1 millisecond') where q.job_id=p_job;
+  if new_state='completed' then perform newsletter_cloud_private.record_completed_dispatch(p_job,j.claim_token); end if;
+  return pg_catalog.jsonb_build_object('acceptedCount',p_accepted,'state',new_state);
+end; $$;
+create function newsletter_cloud_private.halt_slice(p_job uuid,p_slice uuid)
+returns void language plpgsql security definer set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype;
+begin
+  -- Permit a late failure report, never a late reclaim/continuation.
+  select * into strict j from newsletter_cloud_private.jobs q where q.job_id=p_job for update;
+  if j.state<>'running' or j.step_state is distinct from 'leased' or p_slice is null or p_slice is distinct from j.slice_token then raise exception 'cloud halt mismatch'; end if;
+  perform newsletter_cloud_private.mark_uncertain(p_job,j.claim_token);
+end; $$;
+
+-- An independently verified owner/admin installs the approved canonical content exactly once.
+-- Raw manifest bytes define the seal; stored HTML/TXT contain only the canonical fixture URL (no subscriber tokens).
+create table newsletter_cloud_private.content (
+  campaign_key text primary key references newsletter_cloud_private.editions(campaign_key),
+  manifest text not null,
+  variants jsonb not null,
+  canonical_unsubscribe text not null,
+  check (octet_length(manifest)<=100000 and octet_length(variants::text)<=400000)
+);
+alter table newsletter_cloud_private.content enable row level security;
+revoke all on newsletter_cloud_private.content from public, anon, authenticated, service_role, newsletter_cloud_worker;
+create function newsletter_cloud_private.register_content(p_key text,p_manifest text,p_variants jsonb,p_canonical text)
+returns void language plpgsql set search_path='' as $$
+declare v newsletter_cloud_private.editions%rowtype; m jsonb;
+begin
+  select * into strict v from newsletter_cloud_private.editions e where e.campaign_key=p_key for update;
+  m:=p_manifest::jsonb;
+  if v.state<>'registered' or m->>'editionKey' is distinct from p_key or m->>'workflowProtocol' is distinct from 'newsletter-v3.1' or m->>'deliveryRuntime' is distinct from 'newsletter-cloud-v3.2'
+    or p_canonical is null or p_canonical !~ '^https://www\.eventomotor\.com/newsletter/unsubscribe\?token=[A-Za-z0-9_-]+$'
+    or pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p_manifest,'UTF8')),'hex') is distinct from v.digest then raise exception 'cloud content seal rejected'; end if;
+  insert into newsletter_cloud_private.content values(p_key,p_manifest,p_variants,p_canonical);
+end; $$;
+
+-- The only wake data that crosses pg_net is a job ID and single-use random nonce.
+-- It cannot authorize or mint a new job, alter audience, or access the database with a service-role key.
+create function newsletter_cloud_private.arm_wake(p_job uuid,p_nonce text)
+returns void language plpgsql set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype;
+begin
+  select * into strict j from newsletter_cloud_private.jobs q where q.job_id=p_job for update;
+  if p_nonce is null or p_nonce !~ '^[A-Za-z0-9_-]{43}$'
+    or not (j.state='queued' or (j.state='running' and j.phase='dispatch' and j.step_state is not distinct from 'ready'))
+    or (j.wake_hash is not null and j.wake_expires>pg_catalog.clock_timestamp()) then raise exception 'cloud wake not allowed'; end if;
+  update newsletter_cloud_private.jobs q set wake_hash=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p_nonce,'UTF8')),'hex'),
+    wake_expires=pg_catalog.clock_timestamp()+interval '2 minutes' where q.job_id=p_job;
+end; $$;
+create function newsletter_cloud_private.take_wake(p_job uuid,p_nonce text)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype; c record; s uuid;
+begin
+  select * into j from newsletter_cloud_private.jobs q where q.job_id=p_job for update;
+  if not found or p_nonce is null or p_nonce !~ '^[A-Za-z0-9_-]{43}$'
+    or j.wake_hash is null or j.wake_expires<=pg_catalog.clock_timestamp()
+    or j.wake_hash is distinct from pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p_nonce,'UTF8')),'hex') then return null; end if;
+  update newsletter_cloud_private.jobs q set wake_hash=null,wake_expires=null where q.job_id=p_job;
+  if j.state='queued' then
+    select * into c from newsletter_cloud_private.claim_job(p_job);
+    if c.job_id is null then return null; end if;
+    return pg_catalog.to_jsonb(c);
+  elsif j.state='running' and j.phase='dispatch' and j.step_state is not distinct from 'ready' then
+    s:=newsletter_cloud_private.issue_slice(p_job);
+    if s is null then return null; end if;
+    return pg_catalog.jsonb_build_object('job_id',p_job,'phase','slice','slice_token',s,'campaign_key',j.campaign_key);
+  end if;
+  return null;
+end; $$;
+create function newsletter_cloud_private.worker_content(p_job uuid,p_token uuid,p_phase text)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype; v newsletter_cloud_private.editions%rowtype; c newsletter_cloud_private.content%rowtype;
+begin
+  if p_phase='slice' then j:=newsletter_cloud_private.slice_job(p_job,p_token,false);
+  elsif p_phase in ('test','dispatch') then j:=newsletter_cloud_private.running_job(p_job,p_token,p_phase);
+  else raise exception 'invalid cloud content scope'; end if;
+  select * into strict v from newsletter_cloud_private.editions e where e.campaign_key=j.campaign_key;
+  select * into strict c from newsletter_cloud_private.content x where x.campaign_key=j.campaign_key;
+  return pg_catalog.jsonb_build_object('campaignKey',v.campaign_key,'edition',v.edition,'digest',v.digest,'sourceCommit',v.source_commit,
+    'manifest',c.manifest,'variants',c.variants,'canonicalUnsubscribe',c.canonical_unsubscribe);
+end; $$;
+create function newsletter_cloud_private.worker_preview(p_job uuid,p_token uuid,p_phase text,p_subject text,p_html text,p_text text)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype; v newsletter_cloud_private.editions%rowtype; a record;
+begin
+  if p_phase not in ('test','dispatch') then raise exception 'cloud preview scope invalid'; end if;
+  j:=newsletter_cloud_private.running_job(p_job,p_token,p_phase);
+  select * into strict v from newsletter_cloud_private.editions e where e.campaign_key=j.campaign_key;
+  execute pg_catalog.format('select * from public.%I($1,$2,$3,$4,$5)','preview_newsletter_campaign_edition_'||v.edition)
+    into strict a using v.campaign_key,p_subject,p_html,p_text,v.digest;
+  return pg_catalog.to_jsonb(a);
+end; $$;
+create function newsletter_cloud_private.worker_budget(p_job uuid,p_token uuid,p_phase text)
+returns integer language plpgsql security definer set search_path='' as $$
+declare j newsletter_cloud_private.jobs%rowtype; v newsletter_cloud_private.editions%rowtype; a record;
+begin
+  if p_phase not in ('test','dispatch') then raise exception 'cloud budget scope invalid'; end if;
+  j:=newsletter_cloud_private.running_job(p_job,p_token,p_phase);
+  select * into strict v from newsletter_cloud_private.editions e where e.campaign_key=j.campaign_key;
+  select * into strict a from public.newsletter_operator_v31('budget',v.campaign_key,v.digest,null,null);
+  return a.counted;
+end; $$;
+
+-- All new functions private. Worker gets only exact phase/slice entrypoints, not approval, raw read or the old shared RPCs.
+revoke all on all functions in schema newsletter_cloud_private from public, anon, authenticated, service_role, newsletter_cloud_worker;
+grant execute on function newsletter_cloud_private.take_wake(uuid,text),newsletter_cloud_private.mark_uncertain(uuid,uuid),
+ newsletter_cloud_private.worker_content(uuid,uuid,text),newsletter_cloud_private.worker_preview(uuid,uuid,text,text,text,text),newsletter_cloud_private.worker_budget(uuid,uuid,text),
+ newsletter_cloud_private.test_reserve(uuid,uuid,integer),newsletter_cloud_private.test_accept(uuid,uuid,text),
+ newsletter_cloud_private.start_dispatch(uuid,uuid,text,text,text,integer,integer,integer),
+ newsletter_cloud_private.require_slice(uuid,uuid),newsletter_cloud_private.audit_slice(uuid,uuid),
+ newsletter_cloud_private.claim_slice_delivery(uuid,uuid,uuid,text),newsletter_cloud_private.record_slice_delivery(uuid,uuid,uuid,uuid,text,text),
+ newsletter_cloud_private.checkpoint_slice(uuid,uuid,integer,bigint),newsletter_cloud_private.halt_slice(uuid,uuid) to newsletter_cloud_worker;
+commit;
