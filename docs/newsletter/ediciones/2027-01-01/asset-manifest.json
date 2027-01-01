@@ -1,0 +1,58 @@
+[
+  {
+    "file": "01-cabalgata.webp",
+    "width": 1200,
+    "height": 675,
+    "bytes": 196974,
+    "sha256": "348fd1ab433db621c95e7f1b578004cf2692ee4c7a1ca287d12bf89dc4460f28"
+  },
+  {
+    "file": "02-ubeda.webp",
+    "width": 800,
+    "height": 500,
+    "bytes": 141510,
+    "sha256": "e40f1fc17235be50c6076ddbe66ff5d38011714ef0e7bd5dfa17e31e4a4a0ea7"
+  },
+  {
+    "file": "03-cartagena.webp",
+    "width": 800,
+    "height": 500,
+    "bytes": 74664,
+    "sha256": "208152a8fe45f0c8bea98a3bdc8032759433d8a0789da7791a20d2ce7d2dcf29"
+  },
+  {
+    "file": "04-pozuelo.webp",
+    "width": 800,
+    "height": 500,
+    "bytes": 139128,
+    "sha256": "36ee517a09f3f18a2e6aa6cc789bcda6e6e45908431dd1bb455c35ceda7f5dd5"
+  },
+  {
+    "file": "05-jarama.webp",
+    "width": 800,
+    "height": 500,
+    "bytes": 69524,
+    "sha256": "6a6cdd2baf4d2e89baf725ea5ddec43d5ca99ccddc4a092b4339d63558a11db6"
+  },
+  {
+    "file": "06-leyenda.webp",
+    "width": 800,
+    "height": 500,
+    "bytes": 182496,
+    "sha256": "92ebda519846df79e0f34a095320a5073b33c822a8ed0e13756067647c94fd9e"
+  },
+  {
+    "file": "eventomotor-header.png",
+    "width": 1240,
+    "height": 200,
+    "bytes": 33477,
+    "sha256": "c9a569e6e36ba7a0bb52b783a3acaf782ee879100aab642b2cbb79d13af75e26"
+  },
+  {
+    "file": "eventomotor-logo.png",
+    "width": 520,
+    "height": 56,
+    "bytes": 26745,
+    "sha256": "d68c8763f1651d942736399bd19d81390b54a7df9e3460a4841c48b752d8ccbc"
+  }
+]
