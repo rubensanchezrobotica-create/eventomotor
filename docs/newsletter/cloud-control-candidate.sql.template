@@ -1,0 +1,195 @@
+-- Prototype only: no campaign writes, email calls, scheduling, or production install.
+-- Tests remove the guard exclusively in isolated PGlite. A reviewed migration is a later release.
+begin;
+do $$ begin raise exception 'CLOUD_CONTROL_CANDIDATE_NOT_FOR_INSTALL'; end; $$;
+
+create schema newsletter_cloud_private;
+revoke all on schema newsletter_cloud_private from public, anon, authenticated, service_role;
+create role newsletter_cloud_worker nologin noinherit;
+grant usage on schema newsletter_cloud_private to newsletter_cloud_worker;
+
+create table newsletter_cloud_private.editions (
+  campaign_key text primary key check (campaign_key ~ '^agenda_motor_20[0-9]{2}_[0-9]{2}_[0-9]{2}$'),
+  edition integer not null check (edition between 21 and 99),
+  digest text not null check (digest ~ '^[0-9a-f]{64}$'),
+  source_commit text not null check (source_commit ~ '^[0-9a-f]{40}$'),
+  state text not null default 'registered' check (state in ('registered','test_queued','test_running','test_accepted','gmail_approved','dispatch_queued','dispatch_running','completed','uncertain')),
+  receipt text unique check (receipt ~ '^[A-Za-z0-9_.-]{1,120}$'),
+  gmail_approved_at timestamptz,
+  approved_audience_digest text check (approved_audience_digest ~ '^[0-9a-f]{64}$'),
+  approved_count integer check (approved_count between 1 and 2000),
+  approved_national integer check (approved_national between 0 and 2000),
+  approved_madrid integer check (approved_madrid between 0 and 2000),
+  check (approved_count = approved_national + approved_madrid),
+  check (gmail_approved_at is null or receipt is not null)
+);
+create table newsletter_cloud_private.jobs (
+  job_id uuid primary key default pg_catalog.gen_random_uuid(),
+  campaign_key text not null references newsletter_cloud_private.editions(campaign_key),
+  phase text not null check (phase in ('test','dispatch')),
+  approval text not null,
+  expires_at timestamptz not null,
+  state text not null default 'queued' check (state in ('queued','running','complete','uncertain')),
+  claimed_at timestamptz,
+  claim_token uuid unique,
+  unique (campaign_key, phase)
+);
+-- Prevent overlapping phases/campaigns. An uncertain operation deliberately blocks until audited.
+create unique index cloud_one_live_job on newsletter_cloud_private.jobs ((true))
+  where state in ('queued','running','uncertain');
+alter table newsletter_cloud_private.editions enable row level security;
+alter table newsletter_cloud_private.jobs enable row level security;
+revoke all on all tables in schema newsletter_cloud_private from public, anon, authenticated, service_role, newsletter_cloud_worker;
+
+-- Only the reviewed administrator (Dot's approved DB action) may register an edition or authorize.
+-- The old Windows operator cannot call any of these functions. This does NOT yet fence the historic
+-- campaign RPCs; that is an explicit prerequisite to activation of a cloud-only edition.
+create function newsletter_cloud_private.register_edition(p_key text,p_edition integer,p_digest text,p_commit text)
+returns void language plpgsql set search_path = '' as $$
+begin
+  if exists (select 1 from public.newsletter_campaigns c where c.edition_key=p_key) then
+    raise exception 'existing campaign cannot be moved to cloud';
+  end if;
+  insert into newsletter_cloud_private.editions(campaign_key,edition,digest,source_commit)
+    values(p_key,p_edition,p_digest,p_commit);
+end; $$;
+
+create function newsletter_cloud_private.authorize_test(p_key text,p_approval text,p_expires timestamptz)
+returns uuid language plpgsql set search_path = '' as $$
+declare v newsletter_cloud_private.editions%rowtype; j uuid;
+begin
+  select * into strict v from newsletter_cloud_private.editions where campaign_key=p_key for update;
+  if v.state<>'registered' or p_approval is distinct from ('TEST:'||v.campaign_key||':'||v.digest)
+    or p_expires is null or p_expires<=pg_catalog.clock_timestamp()
+    or p_expires>pg_catalog.clock_timestamp()+interval '15 minutes'
+    or exists(select 1 from public.newsletter_campaigns c where c.edition_key=p_key) then
+    raise exception 'test authorization rejected';
+  end if;
+  insert into newsletter_cloud_private.jobs(campaign_key,phase,approval,expires_at)
+    values(p_key,'test',p_approval,p_expires) returning job_id into j;
+  update newsletter_cloud_private.editions set state='test_queued' where campaign_key=p_key;
+  return j;
+end; $$;
+
+create function newsletter_cloud_private.approve_gmail(p_key text,p_approval text)
+returns void language plpgsql set search_path = '' as $$
+declare v newsletter_cloud_private.editions%rowtype;
+begin
+  select * into strict v from newsletter_cloud_private.editions where campaign_key=p_key for update;
+  if v.state<>'test_accepted' or v.receipt is null
+    or p_approval is distinct from ('GMAIL:'||v.campaign_key||':'||v.digest||':'||v.receipt) then
+    raise exception 'gmail review rejected';
+  end if;
+  update newsletter_cloud_private.editions set state='gmail_approved',gmail_approved_at=pg_catalog.clock_timestamp()
+    where campaign_key=p_key;
+end; $$;
+
+create function newsletter_cloud_private.authorize_dispatch(
+  p_key text,p_approval text,p_total integer,p_national integer,p_madrid integer,p_audience text,p_expires timestamptz)
+returns uuid language plpgsql set search_path = '' as $$
+declare v newsletter_cloud_private.editions%rowtype; j uuid;
+begin
+  select * into strict v from newsletter_cloud_private.editions where campaign_key=p_key for update;
+  if v.state<>'gmail_approved' or v.gmail_approved_at is null or p_total is null or p_national is null or p_madrid is null
+    or p_total not between 1 and 2000 or p_national not between 0 and 2000 or p_madrid not between 0 and 2000
+    or p_total<>p_national+p_madrid or p_audience is null or p_audience !~ '^[0-9a-f]{64}$'
+    or p_approval is distinct from ('DISPATCH:'||v.campaign_key||':'||v.digest||':'||p_total||':'||p_national||':'||p_madrid||':newsletter-v3:'||p_audience)
+    or p_expires is null or p_expires<=pg_catalog.clock_timestamp() or p_expires>pg_catalog.clock_timestamp()+interval '15 minutes'
+    or exists(select 1 from public.newsletter_campaigns c where c.edition_key=p_key) then
+    raise exception 'dispatch authorization rejected';
+  end if;
+  insert into newsletter_cloud_private.jobs(campaign_key,phase,approval,expires_at)
+    values(p_key,'dispatch',p_approval,p_expires) returning job_id into j;
+  update newsletter_cloud_private.editions set state='dispatch_queued',approved_count=p_total,
+    approved_national=p_national,approved_madrid=p_madrid,approved_audience_digest=p_audience where campaign_key=p_key;
+  return j;
+end; $$;
+
+-- No automatic retries or lease stealing. A crash, expired job, or ambiguous outcome is audit-only.
+-- The future worker's credential is scoped to these functions, not service_role, not owner approval.
+create function newsletter_cloud_private.claim_job(p_job uuid)
+returns table(job_id uuid,campaign_key text,edition integer,digest text,source_commit text,phase text,approval text,claim_token uuid)
+language plpgsql security definer set search_path = '' as $$
+declare j newsletter_cloud_private.jobs%rowtype; v newsletter_cloud_private.editions%rowtype;
+begin
+  select * into j from newsletter_cloud_private.jobs q where q.job_id=p_job for update;
+  if not found or j.state<>'queued' then return; end if;
+  select * into strict v from newsletter_cloud_private.editions e where e.campaign_key=j.campaign_key for update;
+  if j.expires_at<=pg_catalog.clock_timestamp() or v.state<>j.phase||'_queued'
+    or exists(select 1 from public.newsletter_campaigns c where c.edition_key=j.campaign_key) then
+    update newsletter_cloud_private.jobs q set state='uncertain' where q.job_id=p_job;
+    update newsletter_cloud_private.editions e set state='uncertain' where e.campaign_key=j.campaign_key;
+    return;
+  end if;
+  update newsletter_cloud_private.jobs q set state='running',claimed_at=pg_catalog.clock_timestamp(),claim_token=pg_catalog.gen_random_uuid()
+    where q.job_id=p_job returning q.* into j;
+  update newsletter_cloud_private.editions e set state=j.phase||'_running' where e.campaign_key=j.campaign_key;
+  return query select j.job_id,j.campaign_key,v.edition,v.digest,v.source_commit,j.phase,j.approval,j.claim_token;
+end; $$;
+
+-- A test result must be tied to the real V3.1 journal. The prototype has no provider adapter.
+create function newsletter_cloud_private.record_test(p_job uuid,p_token uuid,p_receipt text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare j newsletter_cloud_private.jobs%rowtype; v newsletter_cloud_private.editions%rowtype;
+begin
+  select * into strict j from newsletter_cloud_private.jobs q where q.job_id=p_job for update;
+  select * into strict v from newsletter_cloud_private.editions e where e.campaign_key=j.campaign_key for update;
+  if j.state<>'running' or j.phase<>'test' or j.claim_token is distinct from p_token or p_token is null
+    or v.state<>'test_running' or p_receipt is null or p_receipt !~ '^[A-Za-z0-9_.-]{1,120}$'
+    or not exists(select 1 from newsletter_operator_private.workflow w where w.edition_key=v.campaign_key and w.digest=v.digest and w.message_id=p_receipt) then
+    raise exception 'test receipt rejected';
+  end if;
+  update newsletter_cloud_private.jobs q set state='complete' where q.job_id=p_job;
+  update newsletter_cloud_private.editions e set state='test_accepted',receipt=p_receipt where e.campaign_key=v.campaign_key;
+end; $$;
+
+-- Do not trust a count reported by the worker. Use the existing exact-edition audit
+-- function on the actual campaign rows, with sealed identity and approved audience.
+-- This is still only a review artifact. Actual cloud-only send/claim wrappers are not wired.
+create function newsletter_cloud_private.record_completed_dispatch(p_job uuid,p_token uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare j newsletter_cloud_private.jobs%rowtype; v newsletter_cloud_private.editions%rowtype;
+  c record; a record;
+begin
+  select * into strict j from newsletter_cloud_private.jobs q where q.job_id=p_job for update;
+  select * into strict v from newsletter_cloud_private.editions e where e.campaign_key=j.campaign_key for update;
+  if j.state<>'running' or j.phase<>'dispatch' or p_token is null or j.claim_token is distinct from p_token
+    or v.state<>'dispatch_running' then raise exception 'dispatch claim mismatch'; end if;
+  select * into c from public.newsletter_campaigns cs where cs.edition_key=v.campaign_key;
+  if not found or c.content_manifest_digest is distinct from v.digest or c.status<>'completed' then
+    raise exception 'dispatch completion not reconciled';
+  end if;
+  execute pg_catalog.format('select * from public.%I($1,$2,$3,$4,$5)',
+    'audit_newsletter_campaign_edition_'||v.edition)
+    into strict a using v.campaign_key,c.subject,c.html_sha256,c.text_sha256,v.digest;
+  if a.campaign_id is distinct from c.id or a.campaign_status<>'completed' or a.audience_frozen_at is null
+    or a.delivery_count is distinct from v.approved_count or a.accepted_count is distinct from v.approved_count
+    or a.national_count is distinct from v.approved_national or a.madrid_count is distinct from v.approved_madrid
+    or a.audience_digest is distinct from v.approved_audience_digest
+    or a.prepared_count is distinct from 0 or a.sending_count is distinct from 0
+    or a.failed_count is distinct from 0 or a.unknown_count is distinct from 0
+    or a.duplicate_subscriber_count is distinct from 0 or a.duplicate_email_count is distinct from 0
+    or a.invalid_variant_count is distinct from 0 or a.capacity_policy_version is distinct from 'newsletter-v3'
+    or a.max_recipients is distinct from 2000 then raise exception 'dispatch completion not reconciled'; end if;
+  update newsletter_cloud_private.jobs q set state='complete' where q.job_id=p_job;
+  update newsletter_cloud_private.editions e set state='completed' where e.campaign_key=v.campaign_key;
+end; $$;
+
+-- Neither an uncertain run nor an expired lease can restart. No provider, PREPARE, SEND or production RPC.
+create function newsletter_cloud_private.mark_uncertain(p_job uuid,p_token uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare j newsletter_cloud_private.jobs%rowtype;
+begin
+  select * into strict j from newsletter_cloud_private.jobs q where q.job_id=p_job for update;
+  if j.state<>'running' or p_token is null or j.claim_token is distinct from p_token then
+    raise exception 'claim mismatch';
+  end if;
+  update newsletter_cloud_private.jobs q set state='uncertain' where q.job_id=p_job;
+  update newsletter_cloud_private.editions e set state='uncertain' where e.campaign_key=j.campaign_key;
+end; $$;
+
+revoke all on all functions in schema newsletter_cloud_private from public, anon, authenticated, service_role, newsletter_cloud_worker;
+grant execute on function newsletter_cloud_private.claim_job(uuid),
+  newsletter_cloud_private.record_test(uuid,uuid,text),newsletter_cloud_private.record_completed_dispatch(uuid,uuid),
+  newsletter_cloud_private.mark_uncertain(uuid,uuid) to newsletter_cloud_worker;
+commit;
